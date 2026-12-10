@@ -12,8 +12,6 @@ import {
   Plus,
   ShoppingBag,
   StickyNote,
-  TrendingDown,
-  TrendingUp,
   TriangleAlert,
   Wallet,
   Info,
@@ -37,23 +35,24 @@ import {
   hoursSince,
   timeAgo,
 } from "@/lib/admin/format";
+import {
+  CONFIRMED_OR_LATER,
+  getRevenueSeries,
+  parseRevenueRange,
+} from "@/lib/admin/revenue";
 import { Avatar, EmptyState, PageHeader, Panel, StatusBadge } from "@/components/admin/ui";
+import { RevenuePanel } from "@/components/admin/revenue-chart";
 import { storeConfig } from "../../../../store.config";
 
-const CONFIRMED_OR_LATER = sql.raw(`('confirmed','packed','shipped','delivered')`);
-const DAYS = 14;
-const dayKey = (date: Date) => date.toLocaleDateString("en-CA", { timeZone: ADMIN_TIME_ZONE });
-/** Round an axis maximum up to 1, 2, 2.5 or 5 × 10ⁿ so gridlines land on clean values. */
-function niceCeil(value: number) {
-  if (value <= 0) return 1;
-  const power = 10 ** Math.floor(Math.log10(value));
-  return ([1, 2, 2.5, 5, 10].find((step) => step * power >= value) ?? 10) * power;
-}
-
-export default async function Dashboard() {
+export default async function Dashboard({
+  searchParams,
+}: {
+  searchParams: Promise<Record<string, string | undefined>>;
+}) {
   const user = await requireAdmin();
+  const range = parseRevenueRange((await searchParams).range);
   const lowStock = sql`${productVariants.isActive} = true and ${productVariants.stockQuantity} <= coalesce(${productVariants.lowStockOverride}, ${storeConfig.catalog.lowStockThreshold})`;
-  const [queue, events, [stats], [stock], lowRows, statusCounts, daily] = await Promise.all([
+  const [queue, events, [stats], [stock], lowRows, statusCounts] = await Promise.all([
     db.query.orders.findMany({
       where: eq(orders.status, "pending"),
       orderBy: asc(orders.createdAt),
@@ -86,31 +85,12 @@ export default async function Dashboard() {
       },
     }),
     db.select({ status: orders.status, count: count() }).from(orders).groupBy(orders.status),
-    db
-      .select({
-        day: sql<string>`to_char((${orders.createdAt} at time zone 'Asia/Dhaka')::date, 'YYYY-MM-DD')`,
-        orders: sql<number>`count(*)::int`,
-        revenue: sql<number>`coalesce(sum(${orders.total}) filter (where ${orders.status} in ${CONFIRMED_OR_LATER}), 0)::bigint`,
-      })
-      .from(orders)
-      .where(sql`${orders.createdAt} >= now() - interval '${sql.raw(String(DAYS * 2 + 1))} days'`)
-      .groupBy(sql`1`),
   ]);
 
   const now = new Date(stats.now);
-  const byDay = new Map(daily.map((d) => [d.day, d]));
-  const series = Array.from({ length: DAYS * 2 }, (_, i) => {
-    const date = new Date(now.getTime() - (DAYS * 2 - 1 - i) * 86400000);
-    const row = byDay.get(dayKey(date));
-    return { date, orders: Number(row?.orders ?? 0), revenue: Number(row?.revenue ?? 0) };
-  });
-  const previous = series.slice(0, DAYS);
-  const current = series.slice(DAYS);
-  const periodRevenue = current.reduce((sum, d) => sum + d.revenue, 0);
-  const periodOrders = current.reduce((sum, d) => sum + d.orders, 0);
-  const previousRevenue = previous.reduce((sum, d) => sum + d.revenue, 0);
-  const change = previousRevenue ? (periodRevenue - previousRevenue) / previousRevenue : null;
-  const axisMax = niceCeil(Math.max(...current.map((d) => d.revenue)));
+  const revenue = await getRevenueSeries(range, now);
+  const { periodOrders } = revenue;
+  const periodLabel = `${revenue.current.length} ${revenue.unit === "month" ? "months" : "days"}`;
 
   const counts = Object.fromEntries(statusCounts.map((s) => [s.status, s.count])) as Partial<
     Record<OrderStatus, number>
@@ -137,7 +117,7 @@ export default async function Dashboard() {
     {
       label: "Orders today",
       value: stats.today,
-      hint: `${periodOrders} in the last ${DAYS} days`,
+      hint: `${periodOrders} in the last ${periodLabel}`,
       href: "/admin/orders",
       icon: ShoppingBag,
     },
@@ -243,71 +223,28 @@ export default async function Dashboard() {
           )}
         </Panel>
 
-        <Panel
-          className="admin-chart-panel"
-          title="Revenue"
-          description={`Confirmed orders onward, last ${DAYS} days`}
-        >
-          <div className="admin-hero-number">
-            <strong>{formatMoney(periodRevenue)}</strong>
-            {change !== null && (
-              <span className="admin-delta" data-dir={change >= 0 ? "up" : "down"}>
-                {change >= 0 ? <TrendingUp size={14} /> : <TrendingDown size={14} />}
-                {Math.abs(Math.round(change * 100))}%
-                <span className="admin-muted"> vs previous {DAYS} days</span>
-              </span>
-            )}
-          </div>
-          <div className="admin-chart" aria-hidden>
-            <div className="admin-chart-grid">
-              {[1, 0.5, 0].map((f) => (
-                <span key={f}>
-                  <em>{f === 0 ? "0" : formatMoney(Math.round(axisMax * f))}</em>
-                </span>
-              ))}
-            </div>
-            <div className="admin-chart-bars">
-              {current.map((d, i) => (
-                <div
-                  key={i}
-                  className="admin-chart-col"
-                  tabIndex={0}
-                  data-edge={i < 3 ? "start" : i > DAYS - 4 ? "end" : undefined}
-                >
-                  <span className="admin-chart-bar" style={{ height: `${(d.revenue / axisMax) * 100}%` }} data-zero={d.revenue === 0 || undefined} />
-                  <span className="admin-chart-tip">
-                    <strong>{formatMoney(d.revenue)}</strong>
-                    <span>
-                      {d.orders} {d.orders === 1 ? "order" : "orders"} · {formatDate(d.date, { weekday: "short", day: "numeric", month: "short" })}
-                    </span>
-                  </span>
-                  <span className="admin-chart-x" data-odd={i % 2 === 1 || undefined}>
-                    {formatDate(d.date, { day: "numeric" })}
-                  </span>
-                </div>
-              ))}
-            </div>
-          </div>
-          <table className="admin-sr-only">
-            <caption>Revenue by day, last {DAYS} days</caption>
-            <thead>
-              <tr>
-                <th>Day</th>
-                <th>Orders</th>
-                <th>Revenue</th>
-              </tr>
-            </thead>
-            <tbody>
-              {current.map((d, i) => (
-                <tr key={i}>
-                  <td>{formatDate(d.date)}</td>
-                  <td>{d.orders}</td>
-                  <td>{formatMoney(d.revenue)}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </Panel>
+        <RevenuePanel
+          revenue={revenue}
+          periodLabel={periodLabel}
+          actions={
+            <nav className="admin-mini-tabs" aria-label="Revenue range">
+              <Link
+                href="/admin"
+                scroll={false}
+                aria-current={range === "weekly" ? "page" : undefined}
+              >
+                Weekly
+              </Link>
+              <Link
+                href="/admin?range=monthly"
+                scroll={false}
+                aria-current={range === "monthly" ? "page" : undefined}
+              >
+                Monthly
+              </Link>
+            </nav>
+          }
+        />
 
         </div>
         <div className="admin-stack">

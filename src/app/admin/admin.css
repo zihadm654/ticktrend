@@ -1342,10 +1342,13 @@
   box-shadow: 0 1px 2px rgb(0 0 0 / 8%);
   transition: transform 220ms var(--ease-in-out);
 }
-.admin-mini-tabs:has(> :last-child[aria-selected="true"])::before {
+.admin-mini-tabs:has(> :last-child:is([aria-selected="true"], [aria-current="page"]))::before {
   transform: translateX(100%);
 }
-.admin-mini-tabs button {
+.admin-mini-tabs > :is(button, a) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   height: 28px;
   padding: 0 12px;
   border: 0;
@@ -1355,10 +1358,11 @@
   font: inherit;
   font-size: 12.5px;
   font-weight: 500;
+  text-decoration: none;
   cursor: pointer;
   transition: color 150ms var(--ease);
 }
-.admin-mini-tabs [aria-selected="true"] {
+.admin-mini-tabs :is([aria-selected="true"], [aria-current="page"]) {
   color: var(--ink);
 }
 .admin-preview {
@@ -3999,6 +4003,12 @@ a.admin-kpi:hover .admin-kpi-arrow {
   .admin-card-row.product .admin-thumb {
     width: 48px;
     height: 48px;
+  }
+  .admin-chart-panel .admin-panel-head {
+    flex-direction: column;
+  }
+  .admin-chart-panel .admin-panel-actions {
+    align-self: flex-start;
   }
 }
 @media (hover: none) {

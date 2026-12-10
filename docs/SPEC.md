@@ -427,10 +427,16 @@ loudly on default credentials in production. Unauthed `/admin/*` → login.
 
 ### AD-02 · Dashboard
 Top: stat cards — Pending orders, Today's orders, This week's revenue
-(confirmed+ only), Low-stock variants count. Center: **the call queue** —
-pending orders oldest-first: order number, age ("2 h ago"), customer name +
-phone (tel: link), total, payment method, item count → detail. Below: recent
-activity feed from `order_events` (last 20).
+(confirmed+ only), Low-stock variants count. The Revenue panel has two views:
+**Weekly** (trailing 14 days, daily bars, previous 14 days for comparison) and
+**Monthly** (trailing 12 calendar months in Asia/Dhaka, monthly bars, current
+month marked "so far", previous 12 months for comparison). `?range=monthly`
+selects the monthly view; anything else defaults to weekly. Both views chart
+revenue from confirmed orders onward; the order count includes every status.
+Center: **the call queue** — pending orders
+oldest-first: order number, age ("2 h ago"), customer name + phone (tel: link),
+total, payment method, item count → detail. Below: recent activity feed from
+`order_events` (last 20).
 
 ### AD-03 · Orders list
 Table: order number, created, customer (name + phone), items count, total,
