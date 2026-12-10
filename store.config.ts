@@ -157,7 +157,7 @@ const config: StoreConfig = {
   store: {
     name: "TickTrendFit",
     tagline: "Timepieces worth wearing.",
-    logo: null,
+    logo: "/logo.png",
     orderNumberPrefix: "TTF",
   },
 
