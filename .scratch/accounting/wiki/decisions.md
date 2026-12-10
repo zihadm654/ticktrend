@@ -1,0 +1,51 @@
+# Decisions
+
+Dated record. Newer decisions supersede older ones; old entries stay.
+
+## 2026-12-10 — Books are a money-movement ledger, not double-entry
+
+Decided against a chart of accounts, journals, trial balance and balance sheet.
+Every money movement is one immutable row; every report is a sum over rows. The
+operator is one person on a phone, so the controls of double-entry solve a
+problem the shop does not have. Escape hatch to an accountant is a mapping, not a
+rewrite. See `../../docs/adr/0001-money-movement-ledger.md`.
+
+## 2026-12-10 — Stock purchases are inventory, not expense
+
+Supplier payments move cash and stock, and never touch trading profit. Cost is
+recognised as COGS at delivery from a cost frozen onto the order line at
+confirmation. Prevents the restock month that looks like a loss. See
+`../../docs/adr/0002-stock-purchases-are-inventory.md`.
+
+## 2026-12-10 — Profit and cash are different headline questions
+
+Collected is the headline; earned is shown beside it; trading profit is
+collections − COGS − expenses paid. Inventory purchases and capital movements are
+excluded from profit by kind, not by ad-hoc filters. See the kinds table in
+`../spec.md`, Implementation Decisions.
+
+## 2026-12-10 — Immutable entries, corrections by reversal
+
+An entry is never updated or deleted. Voiding flags the original and inserts an
+opposite-direction reversal in the same transaction; sums include both so a void
+nets to zero with no query needing to know about voiding. Chosen because a
+history that can be quietly rewritten cannot be shown to a partner.
+
+## 2026-12-10 — Accounting never enters a demo sandbox
+
+Accounting tables are public-only. With demo mode on, posting and reading are
+skipped entirely, so a visitor's sandboxed order transition still succeeds and no
+visitor can reach real books. Chosen over copying the tables because copying
+would put a real store's finances into every visitor sandbox.
+
+## 2026-12-10 — Transparency is a printable statement, not a login
+
+No read-only role, no second auth path. A partner is given a printed or PDF'd
+statement. Keeps the single-admin model in the spec intact. See user story 20 in
+`../spec.md`.
+
+## 2026-12-10 — Percentage splits use largest-remainder rounding
+
+A distribution splits by profit share and must sum exactly to the total. Integer
+basis points and largest-remainder allocation, no floats, consistent with the
+repo's money invariant.
