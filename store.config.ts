@@ -112,6 +112,8 @@ export const storeConfigSchema = () => z.object({
     recentlyViewed: z.boolean(),
     /** Show strikethrough MSRP + "% off" badges (the Jomashop signature). */
     dealBadges: z.boolean(),
+    /** Private books: ledger, expenses, holders and reports. Never available in demo mode. */
+    accounting: z.boolean(),
   }),
 
   catalog: z.object({
@@ -229,6 +231,7 @@ const config: StoreConfig = {
     coupons: true,
     recentlyViewed: true,
     dealBadges: true,
+    accounting: true
   },
 
   catalog: {

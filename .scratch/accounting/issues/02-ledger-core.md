@@ -10,9 +10,9 @@ The module exposes:
   non-positive amount, an unknown kind, a direction the kind forbids, an inactive
   money account, a holder or category that does not exist, and a date before
   go-live when a go-live date is set.
-- `voidEntry` — marks the original voided and inserts the reversal with a
-  reference back to it, in one transaction. Rejects a second void and rejects
-  voiding a reversal.
+- `voidEntry` — marks the original voided and inserts the reversal in one
+  transaction: the same kind, the opposite direction, referencing the original.
+  Rejects a second void and rejects voiding a reversal.
 - `getAccountBalances` — per money account, the cash balance and the cash moved
   in a period.
 - `getPeriodTotals` — collected, earned, trading profit, expenses and the

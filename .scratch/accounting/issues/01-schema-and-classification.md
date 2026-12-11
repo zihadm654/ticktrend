@@ -31,7 +31,7 @@ accounting tables listed as public-only (never copied into a demo sandbox).
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** done
 
 - [ ] `pnpm db:generate` produces one migration that applies cleanly to both PGlite and Postgres, and `pnpm db:migrate` leaves no pending changes.
 - [ ] The schema exports the four tables, their enums and their types, following the existing naming conventions (snake_case tables and columns, `createId()` primary keys).
@@ -40,3 +40,17 @@ accounting tables listed as public-only (never copied into a demo sandbox).
 - [ ] Every new table is classified public-only; the sandbox classification test passes without being weakened.
 - [ ] `tests/sandbox.test.ts` still passes with demo mode on: creating a sandbox copies the accounting tables nowhere and every existing transition still succeeds.
 - [ ] `pnpm lint`, `pnpm typecheck` and `pnpm test` pass.
+
+## Comments
+
+Landed on `accounting` as `feat(accounting): ledger schema, frozen cost, feature flag`.
+
+- Four tables (`money_accounts`, `capital_holders`, `expense_categories`, `ledger_entries`), their three enums, and `order_items.cost_price` with a non-negative check.
+- Database-level guards: `amount > 0`, basis points 0–10000, `affects_cash` tied to `kind`, and direction tied to `kind` for originals.
+- Migrations `0001_outgoing_stature.sql` (tables, column, indexes) and `0002_faulty_slayback.sql` (direction-check refinement — see below).
+- `features.accounting` added to the config schema and the store config, defaulting on.
+- Accounting tables are `publicOnlyTables`; `tests/accounting.test.ts` proves it without a database, because `tests/sandbox.test.ts` skips without `TEST_POSTGRES_URL` locally.
+
+**Design correction found by the schema tests.** The ticket implied a reversal is "the same kind, opposite direction", but the direction check pinned each kind to one direction, so a reversal could not be inserted. Resolved by exempting rows with `reverses_id` from the direction rule, and by drawing a line the spec had blurred: a **reversal** is the same kind flipped (a bookkeeping mistake), while a **return** posts the paired `sale_return` / `cogs_return` kinds (a real business event). Spec and tickets 02 and 06 were corrected in the same change.
+
+`0001` was not rewritten to include the fix because it had already been applied to a live local database; migrations stay append-only. Both files are new in this commit, so a fresh fork applies `0001` then `0002` with the same end state.

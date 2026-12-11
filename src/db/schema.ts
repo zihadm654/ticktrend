@@ -1,5 +1,5 @@
 import { relations, sql } from "drizzle-orm";
-import { boolean, check, customType, index, integer, jsonb, pgEnum, pgSequence, pgTable, primaryKey, text, timestamp, uniqueIndex } from "drizzle-orm/pg-core";
+import { boolean, check, customType, date, index, integer, jsonb, pgEnum, pgSequence, pgTable, primaryKey, text, timestamp, uniqueIndex, type AnyPgColumn } from "drizzle-orm/pg-core";
 import { createId } from "../lib/id";
 
 const id = () => text("id").primaryKey().$defaultFn(createId);
@@ -25,6 +25,15 @@ export const orderNumberSequence = pgSequence("order_number_seq", { startWith: 1
 export const movement = pgEnum("movement", ["quartz", "automatic", "mechanical", "solar", "digital", "smart"]);
 export const caseMaterial = pgEnum("case_material", ["stainless_steel", "alloy", "titanium", "ceramic", "gold_plated", "plastic"]);
 export const strapType = pgEnum("strap_type", ["leather", "steel", "mesh", "rubber", "silicone", "fabric"]);
+export const moneyAccountKind = pgEnum("money_account_kind", ["cash", "bkash", "nagad", "bank"]);
+export const ledgerEntryKind = pgEnum("ledger_entry_kind", [
+  "opening_balance", "sale_collection", "sale_return", "cogs", "cogs_return", "inventory_purchase",
+  "expense", "capital_contribution", "drawing", "profit_distribution", "adjustment",
+]);
+export const ledgerDirection = pgEnum("ledger_direction", ["in", "out"]);
+export type MoneyAccountKind = (typeof moneyAccountKind.enumValues)[number];
+export type LedgerEntryKind = (typeof ledgerEntryKind.enumValues)[number];
+export type LedgerDirection = (typeof ledgerDirection.enumValues)[number];
 
 /** Saved URL filter values. Phase 2 validates these in the shared catalog query layer. */
 export type CatalogFilters = {
@@ -154,9 +163,12 @@ export const orderItems = pgTable("order_items", {
   id: id(), orderId: text("order_id").notNull().references(() => orders.id, { onDelete: "cascade" }),
   variantId: text("variant_id").references(() => productVariants.id, { onDelete: "set null" }),
   productName: text("product_name").notNull(), variantLabel: text("variant_label").notNull(), brandName: text("brand_name").notNull(), imageUrl: text("image_url"),
-  unitPrice: integer("unit_price").notNull(), quantity: integer("quantity").notNull(), lineTotal: integer("line_total").notNull(), ...timestamps(),
+  unitPrice: integer("unit_price").notNull(), quantity: integer("quantity").notNull(), lineTotal: integer("line_total").notNull(),
+  /** Frozen unit cost copied from the variant when the order is confirmed; null means unknown margin. */
+  costPrice: integer("cost_price"), ...timestamps(),
 }, (t) => [index("order_items_order_idx").on(t.orderId), index("order_items_variant_idx").on(t.variantId),
-  check("order_items_amounts_check", sql`${t.unitPrice} >= 0 AND ${t.quantity} > 0 AND ${t.lineTotal} = ${t.unitPrice}::bigint * ${t.quantity}`)]);
+  check("order_items_amounts_check", sql`${t.unitPrice} >= 0 AND ${t.quantity} > 0 AND ${t.lineTotal} = ${t.unitPrice}::bigint * ${t.quantity}`),
+  check("order_items_cost_price_check", sql`${t.costPrice} IS NULL OR ${t.costPrice} >= 0`)]);
 export const orderEvents = pgTable("order_events", {
   id: id(), orderId: text("order_id").notNull().references(() => orders.id, { onDelete: "cascade" }), type: orderEventType("type").notNull(),
   fromStatus: orderStatus("from_status"), toStatus: orderStatus("to_status"), message: text("message"),
@@ -195,6 +207,59 @@ export const reviews = pgTable("reviews", {
   customerName: text("customer_name").notNull(), customerPhone: text("customer_phone"), rating: integer("rating").notNull(), title: text("title"), body: text("body").notNull(),
   status: reviewStatus("status").notNull().default("pending"), verifiedPurchase: boolean("verified_purchase").notNull().default(false), ...timestamps(),
 }, (t) => [check("reviews_rating_check", sql`${t.rating} BETWEEN 1 AND 5`), index("reviews_product_status_idx").on(t.productId, t.status)]);
+
+/**
+ * Accounting (§ accounting spec). Every financial number is a sum over
+ * `ledger_entries`; nothing is cached, so nothing can drift. Entries are
+ * immutable — mistakes are voided and reversed, never edited or deleted.
+ */
+export const moneyAccounts = pgTable("money_accounts", {
+  id: id(), name: text("name").notNull(), kind: moneyAccountKind("kind").notNull(),
+  isActive: boolean("is_active").notNull().default(true), ...timestamps(),
+});
+export const capitalHolders = pgTable("capital_holders", {
+  id: id(), name: text("name").notNull(), ownershipBp: integer("ownership_bp").notNull(),
+  profitShareBp: integer("profit_share_bp").notNull(), isActive: boolean("is_active").notNull().default(true),
+  note: text("note"), ...timestamps(),
+}, (t) => [
+  check("capital_holders_ownership_bp_check", sql`${t.ownershipBp} BETWEEN 0 AND 10000`),
+  check("capital_holders_profit_share_bp_check", sql`${t.profitShareBp} BETWEEN 0 AND 10000`),
+]);
+export const expenseCategories = pgTable("expense_categories", {
+  id: id(), name: text("name").notNull().unique(), sortOrder: integer("sort_order").notNull().default(0),
+  isActive: boolean("is_active").notNull().default(true), ...timestamps(),
+});
+export const ledgerEntries = pgTable("ledger_entries", {
+  id: id(), occurredAt: date("occurred_at").notNull(), kind: ledgerEntryKind("kind").notNull(),
+  direction: ledgerDirection("direction").notNull(), amount: integer("amount").notNull(),
+  /** Constrained to agree with `kind`: only cogs and cogs_return are non-cash. */
+  affectsCash: boolean("affects_cash").notNull(),
+  moneyAccountId: text("money_account_id").notNull().references(() => moneyAccounts.id, { onDelete: "restrict" }),
+  holderId: text("holder_id").references(() => capitalHolders.id, { onDelete: "restrict" }),
+  orderId: text("order_id").references(() => orders.id, { onDelete: "restrict" }),
+  expenseCategoryId: text("expense_category_id").references(() => expenseCategories.id, { onDelete: "restrict" }),
+  /** Shared by the rows of one multi-holder event such as a distribution. */
+  groupId: text("group_id"),
+  /** A reversal points back at the entry it cancels; both rows stay visible. */
+  reversesId: text("reverses_id").references((): AnyPgColumn => ledgerEntries.id, { onDelete: "restrict" }),
+  voidedAt: timestamp("voided_at", { withTimezone: true }), note: text("note"),
+  // Deliberately not an FK (matches order_events): automatic posting uses "system".
+  actor: text("actor").notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [
+  index("ledger_entries_occurred_idx").on(t.occurredAt),
+  index("ledger_entries_account_occurred_idx").on(t.moneyAccountId, t.occurredAt),
+  index("ledger_entries_holder_occurred_idx").on(t.holderId, t.occurredAt),
+  index("ledger_entries_order_idx").on(t.orderId),
+  index("ledger_entries_kind_idx").on(t.kind),
+  check("ledger_entries_amount_check", sql`${t.amount} > 0`),
+  check("ledger_entries_affects_cash_check", sql`${t.affectsCash} = (${t.kind} NOT IN ('cogs', 'cogs_return'))`),
+  // An original entry's direction is fixed by its kind. A reversal (reverses_id set) is the
+  // same kind in the opposite direction, so it is exempt from that rule.
+  check("ledger_entries_direction_check", sql`${t.reversesId} IS NOT NULL OR (${t.kind} IN ('opening_balance', 'adjustment'))
+    OR (${t.direction} = 'in' AND ${t.kind} IN ('sale_collection', 'cogs_return', 'capital_contribution'))
+    OR (${t.direction} = 'out' AND ${t.kind} IN ('sale_return', 'cogs', 'inventory_purchase', 'expense', 'drawing', 'profit_distribution'))`),
+]);
 
 // Better Auth core tables use its singular model names and camelCase TS fields.
 export const user = pgTable("user", {
@@ -245,7 +310,10 @@ export const sandboxTables = [
   customers, orders, orderItems, orderEvents, banners, homepageSections, staticPages, settings,
   coupons, reviews, sandboxUploads,
 ] as const;
-export const publicOnlyTables = [user, session, account, verification, rateLimits, demoSandboxes] as const;
+export const publicOnlyTables = [
+  user, session, account, verification, rateLimits, demoSandboxes,
+  moneyAccounts, capitalHolders, expenseCategories, ledgerEntries,
+] as const;
 /** Sequences a sandbox gets its own copy of. */
 export const sandboxSequences = [orderNumberSequence] as const;
 

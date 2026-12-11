@@ -10,8 +10,9 @@ returns leave cleanly.
   and a non-cash `cogs` entry for the frozen cost total. If any line has an
   unknown cost, still post the collection, and record the cost of the known lines
   while the order is reported as partially unknown margin.
-- On **return**, void and reverse both entries. The existing stock restoration is
-  unchanged.
+- On **return**, post the paired `sale_return` and `cogs_return` entries against
+  the order so the sale nets to zero. A return is not a void: the sale happened
+  and was then undone. The existing stock restoration is unchanged.
 - The accounting reaction is invoked from the one place every status change
   already goes through, and accounting never writes order status.
 - With the feature flag off or demo mode on, the reaction is an unconditional

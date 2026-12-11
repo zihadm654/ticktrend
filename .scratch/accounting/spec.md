@@ -122,10 +122,14 @@ goods). See ADR 0002.
 
 **Immutability and correction.** An entry is never updated or deleted. Voiding
 sets a voided flag on the original and, in the same transaction, inserts a
-reversal whose kind is the opposite direction of the same kind, carrying a
-reference back to the original. Sums deliberately include both rows, so a void
-nets to zero without any query needing to know about voiding. A voided entry
-cannot be voided twice, and a reversal cannot itself be voided.
+**reversal**: the same kind in the opposite direction, carrying a reference back
+to the original. Sums deliberately include both rows, so a void nets to zero
+without any query needing to know about voiding. A voided entry cannot be voided
+twice, and a reversal cannot itself be voided.
+
+A **return** is not a void. A returned order is a real business event, so it posts
+the paired kinds — `sale_return` and `cogs_return` — rather than reversing an
+entry as if it had been a mistake.
 
 **Orders are the source of truth for sales.** Sales are never entered by hand.
 Two things happen in the order pipeline:
@@ -136,8 +140,10 @@ Two things happen in the order pipeline:
 2. On delivery, two entries are posted: a `sale_collection` into the money
    account matching the payment method, and a non-cash `cogs` entry for the
    frozen cost total.
-3. On return, both are voided and reversed, and the existing stock restoration
-   already happens.
+3. On return, both are reversed by posting the paired `sale_return` and
+   `cogs_return` kinds against the same order, and the existing stock restoration
+   already happens. A return is not a void: the sale did happen, then it was
+   undone.
 
 Accounting reacts to a status change but never writes order status. It is invoked
 from the same single place every status change already goes through.
