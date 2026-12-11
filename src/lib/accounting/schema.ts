@@ -1,0 +1,46 @@
+import { z } from "@/lib/zod";
+import { ledgerDirection, ledgerEntryKind, moneyAccountKind } from "@/db/schema";
+
+const id = z.string().trim().min(1).max(64);
+/** Calendar date in the store's operating timezone, never a timestamp. */
+export const ledgerDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Use YYYY-MM-DD.");
+
+export const ledgerIdSchema = id;
+
+/** Every argument of a ledger write is client-controlled, typed signatures notwithstanding. */
+export const ledgerEntryInputSchema = z.object({
+  occurredAt: ledgerDate,
+  kind: z.enum(ledgerEntryKind.enumValues),
+  direction: z.enum(ledgerDirection.enumValues),
+  amount: z.int().positive().max(2_147_483_647),
+  moneyAccountId: id,
+  holderId: id.optional(),
+  orderId: id.optional(),
+  expenseCategoryId: id.optional(),
+  groupId: id.optional(),
+  note: z.string().trim().max(1000).optional(),
+  actor: z.string().trim().min(1).max(200),
+});
+export type LedgerEntryInput = z.infer<typeof ledgerEntryInputSchema>;
+
+export const voidEntryInputSchema = z.object({
+  actor: z.string().trim().min(1).max(200),
+  reason: z.string().trim().max(500).optional(),
+});
+export type VoidEntryInput = z.infer<typeof voidEntryInputSchema>;
+
+export const ledgerPeriodSchema = z
+  .object({
+    from: ledgerDate,
+    to: ledgerDate,
+  })
+  .refine((period) => period.from <= period.to, {
+    message: "The start date must not be after the end date.",
+  });
+export type LedgerPeriod = z.infer<typeof ledgerPeriodSchema>;
+
+export const moneyAccountInputSchema = z.object({
+  name: z.string().trim().min(1).max(120),
+  kind: z.enum(moneyAccountKind.enumValues),
+  isActive: z.boolean().default(true),
+});
