@@ -434,6 +434,7 @@ test("public Server Action modules are the reviewed set", () => {
   // A new "use server" module is a new public endpoint: review its auth, Zod
   // validation and rate limits (docs/PHASE_6_VERIFICATION.md), then add it here.
   const reviewed = [
+    "src/lib/accounting/actions.ts",
     "src/lib/admin/actions.ts",
     "src/lib/cart/actions.ts",
     "src/lib/catalog/actions.ts",

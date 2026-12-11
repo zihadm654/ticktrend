@@ -44,3 +44,22 @@ export const moneyAccountInputSchema = z.object({
   kind: z.enum(moneyAccountKind.enumValues),
   isActive: z.boolean().default(true),
 });
+
+/** Amounts are whole currency units (taka for this store), stored as minor units. */
+export const expenseInputSchema = z.object({
+  occurredAt: ledgerDate,
+  expenseCategoryId: id,
+  moneyAccountId: id,
+  amount: z.int().positive().max(2_147_483_647),
+  note: z.string().trim().max(1000).optional(),
+  receipt: z.string().trim().max(300).optional(),
+});
+export type ExpenseInput = z.infer<typeof expenseInputSchema>;
+
+export const expenseCategoryInputSchema = z.object({
+  name: z.string().trim().min(1).max(80),
+  isActive: z.boolean().optional(),
+});
+export type ExpenseCategoryInput = z.infer<typeof expenseCategoryInputSchema>;
+
+export const idListSchema = z.array(id).min(1).max(200);

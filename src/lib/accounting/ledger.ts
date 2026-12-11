@@ -1,4 +1,4 @@
-import { and, eq, gte, inArray, isNull, lte, sql } from "drizzle-orm";
+import { and, desc, eq, gte, inArray, isNull, lte, sql } from "drizzle-orm";
 import { db } from "@/db";
 import {
   capitalHolders,
@@ -7,6 +7,7 @@ import {
   moneyAccounts,
   orders,
   productVariants,
+  type LedgerEntryKind,
 } from "@/db/schema";
 import { CONFIRMED_OR_LATER } from "@/lib/admin/revenue";
 import { ADMIN_TIME_ZONE } from "@/lib/admin/format";
@@ -287,4 +288,89 @@ export async function getStockAtCost(): Promise<StockAtCost> {
     unitsWithKnownCost: wholeTaka(row?.known),
     unitsWithUnknownCost: wholeTaka(row?.unknown),
   };
+}
+
+export type LedgerEntryView = typeof ledgerEntries.$inferSelect & {
+  moneyAccountName: string | null;
+  expenseCategoryName: string | null;
+  holderName: string | null;
+};
+
+export type LedgerEntryFilter = {
+  /** Inclusive calendar-date window. Omit for all time. */
+  period?: LedgerPeriod;
+  kinds?: readonly LedgerEntryKind[];
+  moneyAccountId?: string;
+  expenseCategoryId?: string;
+  holderId?: string;
+  orderId?: string;
+  limit?: number;
+};
+
+export type LedgerEntryList = {
+  entries: LedgerEntryView[];
+  /** Money into the shop across the filtered rows (reversals of expenses). */
+  inflow: number;
+  /** Money out across the filtered rows. */
+  outflow: number;
+  /** Outflow − inflow: the net effect of the filtered rows. */
+  net: number;
+};
+
+function filterConditions(filter: LedgerEntryFilter) {
+  const conditions = [];
+  if (filter.period) {
+    const period = ledgerPeriodSchema.parse(filter.period);
+    conditions.push(gte(ledgerEntries.occurredAt, period.from), lte(ledgerEntries.occurredAt, period.to));
+  }
+  if (filter.kinds?.length) conditions.push(inArray(ledgerEntries.kind, [...filter.kinds]));
+  if (filter.moneyAccountId) conditions.push(eq(ledgerEntries.moneyAccountId, filter.moneyAccountId));
+  if (filter.expenseCategoryId) conditions.push(eq(ledgerEntries.expenseCategoryId, filter.expenseCategoryId));
+  if (filter.holderId) conditions.push(eq(ledgerEntries.holderId, filter.holderId));
+  if (filter.orderId) conditions.push(eq(ledgerEntries.orderId, filter.orderId));
+  return conditions.length ? and(...conditions) : undefined;
+}
+
+/** One filtered slice of the ledger, already joined to the names it needs. */
+export async function listEntries(filter: LedgerEntryFilter = {}): Promise<LedgerEntryList> {
+  assertAccountingEnabled();
+  const where = filterConditions(filter);
+  const [rows, [sums]] = await Promise.all([
+    db
+      .select({
+        entry: ledgerEntries,
+        moneyAccountName: moneyAccounts.name,
+        expenseCategoryName: expenseCategories.name,
+        holderName: capitalHolders.name,
+      })
+      .from(ledgerEntries)
+      .leftJoin(moneyAccounts, eq(ledgerEntries.moneyAccountId, moneyAccounts.id))
+      .leftJoin(expenseCategories, eq(ledgerEntries.expenseCategoryId, expenseCategories.id))
+      .leftJoin(capitalHolders, eq(ledgerEntries.holderId, capitalHolders.id))
+      .where(where)
+      .orderBy(desc(ledgerEntries.occurredAt), desc(ledgerEntries.createdAt))
+      .limit(filter.limit ?? 500),
+    db
+      .select({
+        inflow: sql<string>`coalesce(sum(case when ${ledgerEntries.direction} = 'in' then ${ledgerEntries.amount} else 0 end), 0)::bigint`,
+        outflow: sql<string>`coalesce(sum(case when ${ledgerEntries.direction} = 'out' then ${ledgerEntries.amount} else 0 end), 0)::bigint`,
+      })
+      .from(ledgerEntries)
+      .where(where),
+  ]);
+  const inflow = wholeTaka(sums?.inflow);
+  const outflow = wholeTaka(sums?.outflow);
+  return {
+    entries: rows.map(({ entry, ...names }) => ({ ...entry, ...names })),
+    inflow,
+    outflow,
+    net: outflow - inflow,
+  };
+}
+
+export async function getEntry(id: string): Promise<typeof ledgerEntries.$inferSelect | null> {
+  assertAccountingEnabled();
+  const entryId = ledgerIdSchema.parse(id);
+  const [entry] = await db.select().from(ledgerEntries).where(eq(ledgerEntries.id, entryId)).limit(1);
+  return entry ?? null;
 }

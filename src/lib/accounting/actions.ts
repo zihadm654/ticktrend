@@ -1,0 +1,188 @@
+"use server";
+import { count, eq, inArray, sql } from "drizzle-orm";
+import { revalidatePath } from "next/cache";
+import { z } from "@/lib/zod";
+import { db } from "@/db";
+import { expenseCategories, ledgerEntries } from "@/db/schema";
+import { requireAdmin } from "@/lib/admin/session";
+import { validationFailure, type ActionResult } from "@/lib/admin/schema";
+import { isAccountingEnabled } from "./availability";
+import { postEntry, voidEntry, getEntry } from "./ledger";
+import { expenseCategoryInputSchema, expenseInputSchema, idListSchema, ledgerIdSchema } from "./schema";
+
+/**
+ * Expense writes. Every action is admin-guarded, validates its own arguments and
+ * returns a safe message; amounts and dates live in the ledger module.
+ */
+
+const disabled: ActionResult = { ok: false, message: "Accounting is switched off for this store." };
+const invalidRequest: ActionResult = { ok: false, message: "Invalid request." };
+
+function failure(error: unknown): ActionResult {
+  if (error instanceof z.ZodError) return validationFailure(error);
+  const message = error instanceof Error ? error.message : "";
+  return {
+    ok: false,
+    message:
+      /^(Entries cannot|Money account|Holder|Expense category|Order not found|A \w+ entry cannot|Ledger entry|This entry|A reversal)/.test(
+        message,
+      )
+        ? message
+        : "Unable to save. Check the details and try again.",
+  };
+}
+
+function refresh() {
+  revalidatePath("/admin/expenses");
+}
+
+export async function createExpense(input: unknown): Promise<ActionResult> {
+  const user = await requireAdmin();
+  if (!isAccountingEnabled()) return disabled;
+  const parsed = expenseInputSchema.safeParse(input);
+  if (!parsed.success) return validationFailure(parsed.error);
+  try {
+    const note = [parsed.data.note, parsed.data.receipt && `Receipt: ${parsed.data.receipt}`]
+      .filter(Boolean)
+      .join("\n");
+    const entry = await postEntry({
+      occurredAt: parsed.data.occurredAt,
+      kind: "expense",
+      direction: "out",
+      amount: parsed.data.amount,
+      moneyAccountId: parsed.data.moneyAccountId,
+      expenseCategoryId: parsed.data.expenseCategoryId,
+      note: note || undefined,
+      actor: user.id,
+    });
+    refresh();
+    return { ok: true, message: "Expense recorded.", id: entry.id };
+  } catch (error) {
+    return failure(error);
+  }
+}
+
+export async function voidExpense(id: string): Promise<ActionResult> {
+  const user = await requireAdmin();
+  if (!isAccountingEnabled()) return disabled;
+  if (!ledgerIdSchema.safeParse(id).success) return invalidRequest;
+  try {
+    const entry = await getEntry(id);
+    if (!entry || entry.kind !== "expense") return { ok: false, message: "Expense not found." };
+    await voidEntry(id, { actor: user.id });
+    refresh();
+    return { ok: true, message: "Expense voided. Both rows stay in the history." };
+  } catch (error) {
+    return failure(error);
+  }
+}
+
+export async function saveExpenseCategory(
+  id: string | undefined,
+  input: unknown,
+): Promise<ActionResult> {
+  await requireAdmin();
+  if (!isAccountingEnabled()) return disabled;
+  if (id !== undefined && !ledgerIdSchema.safeParse(id).success) return invalidRequest;
+  const parsed = expenseCategoryInputSchema.safeParse(input);
+  if (!parsed.success) return validationFailure(parsed.error);
+  try {
+    if (id) {
+      const [saved] = await db
+        .update(expenseCategories)
+        .set({
+          name: parsed.data.name,
+          ...(parsed.data.isActive === undefined ? {} : { isActive: parsed.data.isActive }),
+        })
+        .where(eq(expenseCategories.id, id))
+        .returning({ id: expenseCategories.id });
+      if (!saved) return { ok: false, message: "Category not found." };
+      refresh();
+      return { ok: true, message: "Category saved.", id: saved.id };
+    }
+    const [next] = await db
+      .select({ sortOrder: sql<number>`coalesce(max(${expenseCategories.sortOrder}), 0)::int` })
+      .from(expenseCategories);
+    const [saved] = await db
+      .insert(expenseCategories)
+      .values({
+        name: parsed.data.name,
+        sortOrder: Number(next?.sortOrder ?? 0) + 1,
+        isActive: parsed.data.isActive ?? true,
+      })
+      .returning({ id: expenseCategories.id });
+    refresh();
+    return { ok: true, message: "Category added.", id: saved.id };
+  } catch (error) {
+    if (error instanceof Error && /unique|duplicate/i.test(error.message))
+      return { ok: false, message: "A category with that name already exists." };
+    return failure(error);
+  }
+}
+
+export async function setExpenseCategoryActive(id: string, isActive: boolean): Promise<ActionResult> {
+  await requireAdmin();
+  if (!isAccountingEnabled()) return disabled;
+  if (!ledgerIdSchema.safeParse(id).success || typeof isActive !== "boolean") return invalidRequest;
+  try {
+    const [saved] = await db
+      .update(expenseCategories)
+      .set({ isActive })
+      .where(eq(expenseCategories.id, id))
+      .returning({ id: expenseCategories.id });
+    if (!saved) return { ok: false, message: "Category not found." };
+    refresh();
+    return { ok: true, message: isActive ? "Category switched on." : "Category switched off. History stays readable." };
+  } catch (error) {
+    return failure(error);
+  }
+}
+
+export async function deleteExpenseCategory(id: string): Promise<ActionResult> {
+  await requireAdmin();
+  if (!isAccountingEnabled()) return disabled;
+  if (!ledgerIdSchema.safeParse(id).success) return invalidRequest;
+  try {
+    const [used] = await db
+      .select({ count: count() })
+      .from(ledgerEntries)
+      .where(eq(ledgerEntries.expenseCategoryId, id));
+    if (used.count)
+      return {
+        ok: false,
+        message: `This category is used by ${used.count} ${used.count === 1 ? "entry" : "entries"}. Switch it off instead.`,
+      };
+    const [removed] = await db
+      .delete(expenseCategories)
+      .where(eq(expenseCategories.id, id))
+      .returning({ id: expenseCategories.id });
+    if (!removed) return { ok: false, message: "Category not found." };
+    refresh();
+    return { ok: true, message: "Category deleted." };
+  } catch (error) {
+    return failure(error);
+  }
+}
+
+export async function reorderExpenseCategories(ids: unknown): Promise<ActionResult> {
+  await requireAdmin();
+  if (!isAccountingEnabled()) return disabled;
+  const parsed = idListSchema.safeParse(ids);
+  if (!parsed.success) return validationFailure(parsed.error);
+  if (new Set(parsed.data).size !== parsed.data.length) return invalidRequest;
+  try {
+    const found = await db
+      .select({ id: expenseCategories.id })
+      .from(expenseCategories)
+      .where(inArray(expenseCategories.id, parsed.data));
+    if (found.length !== parsed.data.length) return { ok: false, message: "Some categories no longer exist." };
+    await db.transaction(async (tx) => {
+      for (const [index, id] of parsed.data.entries())
+        await tx.update(expenseCategories).set({ sortOrder: index + 1 }).where(eq(expenseCategories.id, id));
+    });
+    refresh();
+    return { ok: true, message: "Category order saved." };
+  } catch (error) {
+    return failure(error);
+  }
+}

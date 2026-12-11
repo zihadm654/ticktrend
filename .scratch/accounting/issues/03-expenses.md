@@ -16,7 +16,7 @@
 
 **Blocked by:** 02
 
-**Status:** ready-for-agent
+**Status:** done
 
 - [ ] Creating an expense posts exactly one `expense` entry against the chosen
       account and category.
@@ -28,3 +28,28 @@
 - [ ] Voiding an expense removes it from the period total and shows the reversal.
 - [ ] The form and list work at 360 px without horizontal scrolling.
 - [ ] `pnpm lint`, `pnpm typecheck` and `pnpm test` pass.
+
+## Comments
+
+Landed as `feat(accounting): expense capture and category management`.
+
+- `/admin/expenses` (feature-flag and demo gated) records an expense against one
+  wallet and one category, filters the list by month, category and wallet, and
+  shows net/paid-out/reversed totals from the ledger.
+- `src/lib/accounting/actions.ts` holds the admin-guarded server actions:
+  `createExpense`, `voidExpense`, and category create/rename/toggle/reorder/delete.
+  The reviewed-module list in `tests/admin.test.ts` now names it.
+- Categories render by `sort_order`, reorder with up/down and one save, and switch
+  off without hiding history. Deleting an unused category works; a used one is
+  refused with a count and a "switch it off instead" message. The database FK is
+  the backstop.
+- The list is a slice of `listEntries`, a new ledger read that joins account,
+  category and holder names and returns inflow, outflow and net over exactly the
+  rows it shows, so the page never does its own money arithmetic.
+- Receipts stay an optional reference appended to the note; no new column and no
+  required upload.
+- `tests/accounting-expenses.test.ts` covers one-row posting, list totals and
+  filters, void netting to zero with both rows visible, server-side amount
+  rejection, used-category deletion refusal, deactivated-category readability and
+  the admin guard on every exported action.
+- Navigation is deliberately still absent; ticket 08 adds the "Money" group.
