@@ -1,4 +1,4 @@
-import type { LedgerDirection, LedgerEntryKind } from "@/db/schema";
+import type { LedgerDirection, LedgerEntryKind, MoneyAccountKind } from "@/db/schema";
 
 /**
  * The ledger's classification. Every money figure in the accounting section is
@@ -6,12 +6,17 @@ import type { LedgerDirection, LedgerEntryKind } from "@/db/schema";
  * never re-list kinds in a query.
  */
 
-/** Cost of goods is recognised without money moving. */
-export const NON_CASH_KINDS = ["cogs", "cogs_return"] as const;
+/**
+ * No money moved when these rows were written: the cost of goods is recognised
+ * on delivery, and opening capital is the holders' claim on the position the
+ * books began from, not a second deposit of the opening balances.
+ */
+export const NON_CASH_KINDS = ["cogs", "cogs_return", "opening_capital"] as const;
 
 /** The direction an *original* entry of each kind may take. Reversals are exempt. */
 export const KIND_DIRECTIONS: Record<LedgerEntryKind, readonly LedgerDirection[]> = {
   opening_balance: ["in", "out"],
+  opening_capital: ["in"],
   sale_collection: ["in"],
   sale_return: ["out"],
   cogs: ["out"],
@@ -43,14 +48,23 @@ export const PROFIT_KINDS = [
 ] as const satisfies readonly LedgerEntryKind[];
 export type ProfitKind = (typeof PROFIT_KINDS)[number];
 
-/** Money between the shop and its holders. Never profit. */
-export const CAPITAL_KINDS = ["capital_contribution", "drawing", "profit_distribution"] as const;
+/** Money between the shop and its holders, plus the opening position. Never profit. */
+export const CAPITAL_KINDS = ["opening_capital", "capital_contribution", "drawing", "profit_distribution"] as const;
+
+/** Wallet kinds as an owner says them. */
+export const ACCOUNT_KIND_LABELS: Record<MoneyAccountKind, string> = {
+  cash: "Cash",
+  bkash: "bKash",
+  nagad: "Nagad",
+  bank: "Bank",
+};
 
 const NON_CASH = new Set<LedgerEntryKind>(NON_CASH_KINDS);
 
 /** Human labels for tables and statements. */
 export const KIND_LABELS: Record<LedgerEntryKind, string> = {
   opening_balance: "Opening balance",
+  opening_capital: "Opening capital",
   sale_collection: "Sale collection",
   sale_return: "Sale return",
   cogs: "Cost of goods",

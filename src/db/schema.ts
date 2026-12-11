@@ -27,7 +27,8 @@ export const caseMaterial = pgEnum("case_material", ["stainless_steel", "alloy",
 export const strapType = pgEnum("strap_type", ["leather", "steel", "mesh", "rubber", "silicone", "fabric"]);
 export const moneyAccountKind = pgEnum("money_account_kind", ["cash", "bkash", "nagad", "bank"]);
 export const ledgerEntryKind = pgEnum("ledger_entry_kind", [
-  "opening_balance", "sale_collection", "sale_return", "cogs", "cogs_return", "inventory_purchase",
+  "opening_balance", "opening_capital",
+  "sale_collection", "sale_return", "cogs", "cogs_return", "inventory_purchase",
   "expense", "capital_contribution", "drawing", "profit_distribution", "adjustment",
 ]);
 export const ledgerDirection = pgEnum("ledger_direction", ["in", "out"]);
@@ -232,7 +233,7 @@ export const expenseCategories = pgTable("expense_categories", {
 export const ledgerEntries = pgTable("ledger_entries", {
   id: id(), occurredAt: date("occurred_at").notNull(), kind: ledgerEntryKind("kind").notNull(),
   direction: ledgerDirection("direction").notNull(), amount: integer("amount").notNull(),
-  /** Constrained to agree with `kind`: only cogs and cogs_return are non-cash. */
+  /** Constrained to agree with `kind`: COGS and opening capital move no money. */
   affectsCash: boolean("affects_cash").notNull(),
   moneyAccountId: text("money_account_id").notNull().references(() => moneyAccounts.id, { onDelete: "restrict" }),
   holderId: text("holder_id").references(() => capitalHolders.id, { onDelete: "restrict" }),
@@ -253,11 +254,11 @@ export const ledgerEntries = pgTable("ledger_entries", {
   index("ledger_entries_order_idx").on(t.orderId),
   index("ledger_entries_kind_idx").on(t.kind),
   check("ledger_entries_amount_check", sql`${t.amount} > 0`),
-  check("ledger_entries_affects_cash_check", sql`${t.affectsCash} = (${t.kind} NOT IN ('cogs', 'cogs_return'))`),
+  check("ledger_entries_affects_cash_check", sql`${t.affectsCash} = (${t.kind} NOT IN ('cogs', 'cogs_return', 'opening_capital'))`),
   // An original entry's direction is fixed by its kind. A reversal (reverses_id set) is the
   // same kind in the opposite direction, so it is exempt from that rule.
   check("ledger_entries_direction_check", sql`${t.reversesId} IS NOT NULL OR (${t.kind} IN ('opening_balance', 'adjustment'))
-    OR (${t.direction} = 'in' AND ${t.kind} IN ('sale_collection', 'cogs_return', 'capital_contribution'))
+    OR (${t.direction} = 'in' AND ${t.kind} IN ('opening_capital', 'sale_collection', 'cogs_return', 'capital_contribution'))
     OR (${t.direction} = 'out' AND ${t.kind} IN ('sale_return', 'cogs', 'inventory_purchase', 'expense', 'drawing', 'profit_distribution'))`),
 ]);
 

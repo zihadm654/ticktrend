@@ -5,10 +5,11 @@ import { HandCoins, Users } from "lucide-react";
 import { db } from "@/db";
 import { capitalHolders, moneyAccounts } from "@/db/schema";
 import { requireAdmin } from "@/lib/admin/session";
-import { PageHeader, Panel } from "@/components/admin/ui";
+import { PageHeader, Panel, Tag } from "@/components/admin/ui";
 import { DistributionForm, HolderEditor } from "@/components/admin/holder-manager";
 import { isAccountingEnabled } from "@/lib/accounting/availability";
-import { ADMIN_TIME_ZONE } from "@/lib/admin/format";
+import { getGoLiveDate } from "@/lib/accounting/settings";
+import { ADMIN_TIME_ZONE, formatDate } from "@/lib/admin/format";
 
 export const metadata = { title: "Holders" };
 
@@ -17,6 +18,7 @@ const pct = (bp: number) => `${(bp / 100).toLocaleString("en-GB", { maximumFract
 export default async function HoldersPage() {
   await requireAdmin();
   if (!isAccountingEnabled()) notFound();
+  const goLive = await getGoLiveDate();
   const today = new Date().toLocaleDateString("en-CA", { timeZone: ADMIN_TIME_ZONE });
 
   const [holders, accounts] = await Promise.all([
@@ -36,9 +38,16 @@ export default async function HoldersPage() {
         title="Holders"
         description="Who owns the shop, what each put in and takes out, and how profit is shared. Ownership must total 100%."
         actions={
-          <Link className="admin-btn" href="/admin/expenses">
-            <HandCoins size={15} /> Expenses
-          </Link>
+          <span className="admin-inline">
+            {goLive ? (
+              <Tag tone="info">Books since {formatDate(new Date(`${goLive}T00:00:00`))}</Tag>
+            ) : (
+              <Tag tone="warn">Books not started</Tag>
+            )}
+            <Link className="admin-btn" href={goLive ? "/admin/expenses" : "/admin/books"}>
+              <HandCoins size={15} /> {goLive ? "Expenses" : "Start the books"}
+            </Link>
+          </span>
         }
       />
 
@@ -62,6 +71,7 @@ export default async function HoldersPage() {
         actions={<Users size={16} aria-hidden />}
       >
         <HolderEditor
+          statementsEnabled={Boolean(goLive)}
           key={holders.map((holder) => `${holder.id}:${holder.updatedAt.toISOString()}`).join("|")}
           holders={holders.map((holder) => ({
             id: holder.id,
@@ -74,17 +84,37 @@ export default async function HoldersPage() {
         />
       </Panel>
 
-      <Panel
-        id="distribution"
-        title="Pay a profit distribution"
-        description="One event, split by profit share. Parts are editable, but must add up to the total before saving."
-      >
-        <DistributionForm
-          holders={active.map((holder) => ({ id: holder.id, name: holder.name, profitShareBp: holder.profitShareBp }))}
-          accounts={accounts}
-          today={today}
-        />
-      </Panel>
+      {goLive ? (
+        <Panel
+          id="distribution"
+          title="Pay a profit distribution"
+          description="One event, split by profit share. Parts are editable, but must add up to the total before saving."
+        >
+          <DistributionForm
+            holders={active.map((holder) => ({
+              id: holder.id,
+              name: holder.name,
+              profitShareBp: holder.profitShareBp,
+            }))}
+            accounts={accounts}
+            today={today}
+          />
+        </Panel>
+      ) : (
+        <Panel
+          id="distribution"
+          title="Pay a profit distribution"
+          description="Distributions are money movements in the ledger, so they wait for the books to begin."
+          actions={<Tag tone="warn">Not yet</Tag>}
+        >
+          <div className="admin-callout" data-tone="warn">
+            <p>
+              Set the go-live date and opening position first. Then this page can record capital, drawings and
+              distributions. <Link href="/admin/books">Start the books</Link>.
+            </p>
+          </div>
+        </Panel>
+      )}
     </>
   );
 }

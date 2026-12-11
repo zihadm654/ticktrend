@@ -84,6 +84,31 @@ export const holderMovementInputSchema = z.object({
 });
 export type HolderMovementInput = z.infer<typeof holderMovementInputSchema>;
 
+/** The setup form: one line per money account and one opening capital per holder. */
+export const openingSetupSchema = z.object({
+  goLiveDate: ledgerDate,
+  balances: z
+    .array(
+      z.object({
+        moneyAccountId: id,
+        /** Negative is allowed: a wallet can start overdrawn. Zero creates no row. */
+        amount: z.int().min(-2_147_483_647).max(2_147_483_647),
+      }),
+    )
+    .max(50),
+  capital: z
+    .array(
+      z.object({
+        holderId: id,
+        amount: z.int().min(0).max(2_147_483_647),
+      }),
+    )
+    .max(50),
+});
+export type OpeningSetupInput = z.infer<typeof openingSetupSchema>;
+
+export const goLiveDateInputSchema = ledgerDate;
+
 export const distributionInputSchema = z.object({
   occurredAt: ledgerDate,
   moneyAccountId: id,

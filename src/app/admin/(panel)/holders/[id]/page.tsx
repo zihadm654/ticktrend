@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { notFound } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
 import { asc } from "drizzle-orm";
 import { ArrowLeft, HandCoins, ReceiptText } from "lucide-react";
 import { db } from "@/db";
@@ -9,6 +9,7 @@ import { EmptyState, PageHeader, Panel, Tag } from "@/components/admin/ui";
 import { HolderMovementForm } from "@/components/admin/holder-manager";
 import { isAccountingEnabled } from "@/lib/accounting/availability";
 import { getHolderPosition, listEntries } from "@/lib/accounting/ledger";
+import { getGoLiveDate } from "@/lib/accounting/settings";
 import { ledgerIdSchema } from "@/lib/accounting/schema";
 import { KIND_LABELS, signedAmount } from "@/lib/accounting/kinds";
 import { ADMIN_TIME_ZONE, formatDate } from "@/lib/admin/format";
@@ -19,6 +20,7 @@ export const metadata = { title: "Holder statement" };
 export default async function HolderPage({ params }: { params: Promise<{ id: string }> }) {
   await requireAdmin();
   if (!isAccountingEnabled()) notFound();
+  if (!(await getGoLiveDate())) redirect("/admin/books");
   const { id } = await params;
   if (!ledgerIdSchema.safeParse(id).success) notFound();
   const [position, entries, accounts] = await Promise.all([

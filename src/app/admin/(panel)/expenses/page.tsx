@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { notFound } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
 import { asc, count, eq } from "drizzle-orm";
 import { Filter, Receipt, RotateCcw, Tags, Wallet } from "lucide-react";
 import { db } from "@/db";
@@ -9,6 +9,7 @@ import { EmptyState, PageHeader, Panel, Tag } from "@/components/admin/ui";
 import { ExpenseCategories, ExpenseForm, VoidExpenseButton } from "@/components/admin/expense-manager";
 import { isAccountingEnabled } from "@/lib/accounting/availability";
 import { listEntries } from "@/lib/accounting/ledger";
+import { getGoLiveDate } from "@/lib/accounting/settings";
 import { ledgerIdSchema } from "@/lib/accounting/schema";
 import { signedAmount } from "@/lib/accounting/kinds";
 import { ADMIN_TIME_ZONE, formatDate } from "@/lib/admin/format";
@@ -36,6 +37,8 @@ export default async function ExpensesPage({
 }) {
   await requireAdmin();
   if (!isAccountingEnabled()) notFound();
+  const goLive = await getGoLiveDate();
+  if (!goLive) redirect("/admin/books");
   const p = await searchParams;
   const period = monthPeriod(p.month);
   const categoryFilter = idOrUndefined(p.category);
@@ -77,6 +80,7 @@ export default async function ExpensesPage({
       <PageHeader
         title="Expenses"
         description="Money that actually left a wallet. Stock bought from a supplier belongs in inventory, not here."
+        actions={<Tag tone="info">Books since {formatDate(new Date(`${goLive}T00:00:00`))}</Tag>}
       />
 
       <div className="admin-kpis compact">

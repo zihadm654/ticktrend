@@ -27,7 +27,7 @@ const currency = storeConfig.currency.symbol;
 const pct = (bp: number) => (bp / 100).toLocaleString("en-GB", { maximumFractionDigits: 2 });
 const toBp = (value: string) => Math.round(Number(value) * 100);
 
-export function HolderEditor({ holders }: { holders: HolderRow[] }) {
+export function HolderEditor({ holders, statementsEnabled = true }: { holders: HolderRow[]; statementsEnabled?: boolean }) {
   const router = useRouter();
   const [rows, setRows] = useState<Draft[]>(() =>
     holders.map((holder) => ({ ...holder, key: holder.id ?? crypto.randomUUID() })),
@@ -148,9 +148,13 @@ export function HolderEditor({ holders }: { holders: HolderRow[] }) {
                 </td>
                 <td>
                   {row.id ? (
-                    <Link className="admin-btn sm ghost" href={`/admin/holders/${row.id}`}>
-                      Statement
-                    </Link>
+                    statementsEnabled ? (
+                      <Link className="admin-btn sm ghost" href={`/admin/holders/${row.id}`}>
+                        Statement
+                      </Link>
+                    ) : (
+                      <span className="admin-muted">After go-live</span>
+                    )
                   ) : (
                     <button
                       type="button"

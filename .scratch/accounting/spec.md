@@ -103,6 +103,7 @@ and a creation timestamp. There is no `updated_at`: entries are immutable.
 | Kind | Cash | Direction | Profit |
 |---|---|---|---|
 | `opening_balance` | yes | either | no |
+| `opening_capital` | no | in | no |
 | `sale_collection` | yes | in | yes |
 | `sale_return` | yes | out | yes |
 | `cogs` | no | out | yes |
@@ -171,7 +172,10 @@ the total. Individual amounts may then be edited before saving.
 
 **Go-live and opening balances.** A single settings value records the go-live
 date. Before it exists, the section shows a setup prompt. Opening balances are
-ordinary ledger entries dated on go-live. No entry may be dated earlier.
+ordinary cash-affecting ledger entries dated on go-live. Opening capital is a
+separate non-cash `opening_capital` entry per holder: it records the holders'
+claim on the starting position, not a second deposit of the same opening cash.
+No entry may be dated earlier.
 
 **Reports.**
 

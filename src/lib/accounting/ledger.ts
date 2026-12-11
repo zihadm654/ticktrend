@@ -7,6 +7,7 @@ import {
   moneyAccounts,
   orders,
   productVariants,
+  settings,
   type LedgerEntryKind,
 } from "@/db/schema";
 import { CONFIRMED_OR_LATER } from "@/lib/admin/revenue";
@@ -25,13 +26,16 @@ import {
   type ProfitKind,
 } from "./kinds";
 import {
+  goLiveDateInputSchema,
   ledgerEntryInputSchema,
   ledgerIdSchema,
   ledgerPeriodSchema,
+  openingSetupSchema,
   voidEntryInputSchema,
   type LedgerPeriod,
+  type OpeningSetupInput,
 } from "./schema";
-import { getGoLiveDate } from "./settings";
+import { getGoLiveDate, GO_LIVE_SETTING_KEY } from "./settings";
 
 /**
  * The one module every figure in the accounting section flows through. Nothing
@@ -189,6 +193,128 @@ export async function voidEntry(
       .returning();
     return { original: voided, reversal };
   });
+}
+
+export type OpeningSetupResult = {
+  goLiveDate: string;
+  entries: (typeof ledgerEntries.$inferSelect)[];
+};
+
+/**
+ * Start the books once: write the go-live setting and the opening position in
+ * one transaction. Opening balances are cash that already exists; opening
+ * capital is the holders' claim on it, so it is recorded as a non-cash kind
+ * rather than as a second deposit of the same money.
+ */
+export async function startBooks(
+  input: OpeningSetupInput & { actor: string; note?: string },
+): Promise<OpeningSetupResult> {
+  assertAccountingEnabled();
+  const { goLiveDate, balances, capital } = openingSetupSchema.parse(input);
+  const actor = ledgerEntryInputSchema.shape.actor.parse(input.actor);
+  const note = ledgerEntryInputSchema.shape.note.parse(input.note);
+
+  const accountIds = balances.map((line) => ledgerIdSchema.parse(line.moneyAccountId));
+  const holderIds = capital.map((line) => ledgerIdSchema.parse(line.holderId));
+  if (new Set(accountIds).size !== accountIds.length)
+    throw new Error("Each money account can appear only once in the opening balances.");
+  if (new Set(holderIds).size !== holderIds.length)
+    throw new Error("Each holder can appear only once in the opening capital.");
+
+  const [setting] = await db
+    .select({ value: settings.value })
+    .from(settings)
+    .where(eq(settings.key, GO_LIVE_SETTING_KEY))
+    .limit(1);
+  if (setting) throw new Error("The books have already started; opening balances cannot be saved twice.");
+  const [existing] = await db.select({ count: sql<string>`count(*)::int` }).from(ledgerEntries);
+  if (wholeTaka(existing?.count) > 0)
+    throw new Error(
+      "The ledger already has entries. Set the go-live date before recording money so nothing is dated before the books began.",
+    );
+
+  const accounts = await db
+    .select({ id: moneyAccounts.id, isActive: moneyAccounts.isActive })
+    .from(moneyAccounts);
+  if (!accounts.length) throw new Error("Add a money account before starting the books.");
+  if (accountIds.some((id) => !accounts.some((account) => account.id === id)))
+    throw new Error("Money account not found.");
+  if (accountIds.some((id) => !accounts.find((account) => account.id === id)?.isActive))
+    throw new Error("Money account is inactive.");
+  if (holderIds.length) {
+    const holders = await db
+      .select({ id: capitalHolders.id })
+      .from(capitalHolders)
+      .where(inArray(capitalHolders.id, holderIds));
+    if (holders.length !== holderIds.length) throw new Error("Holder not found.");
+  }
+
+  const anchor = accounts.find((account) => account.isActive)!;
+  const rows: (typeof ledgerEntries.$inferInsert)[] = [];
+  for (const line of balances) {
+    if (line.amount === 0) continue;
+    rows.push({
+      occurredAt: goLiveDate,
+      kind: "opening_balance",
+      direction: line.amount > 0 ? "in" : "out",
+      amount: Math.abs(line.amount),
+      affectsCash: true,
+      moneyAccountId: line.moneyAccountId,
+      note: note ?? "Opening balance",
+      actor,
+    });
+  }
+  for (const line of capital) {
+    if (line.amount === 0) continue;
+    rows.push({
+      occurredAt: goLiveDate,
+      kind: "opening_capital",
+      direction: "in",
+      amount: line.amount,
+      affectsCash: false,
+      // Every row names a wallet, but opening capital moves no cash. The anchor
+      // exists only to satisfy that column; reports mark it as non-cash.
+      moneyAccountId: anchor.id,
+      holderId: line.holderId,
+      groupId: OPENING_CAPITAL_GROUP,
+      note: note ?? "Opening capital",
+      actor,
+    });
+  }
+
+  return db.transaction(async (tx) => {
+    await tx.insert(settings).values({ key: GO_LIVE_SETTING_KEY, value: goLiveDate });
+    const entries = rows.length
+      ? await tx.insert(ledgerEntries).values(rows).returning()
+      : [];
+    return { goLiveDate, entries };
+  });
+}
+
+/**
+ * Move the go-live date only while the books are still empty. Once any entry
+ * exists, moving it would leave history before the books began.
+ */
+export async function moveGoLiveDate(dateInput: unknown): Promise<string> {
+  assertAccountingEnabled();
+  const goLiveDate = goLiveDateInputSchema.parse(dateInput);
+  const [setting] = await db
+    .select({ value: settings.value })
+    .from(settings)
+    .where(eq(settings.key, GO_LIVE_SETTING_KEY))
+    .limit(1);
+  const current = goLiveDateInputSchema.safeParse(setting?.value);
+  if (!current.success) throw new Error("The books have not started yet.");
+  if (current.data === goLiveDate) return goLiveDate;
+
+  const [existing] = await db.select({ count: sql<string>`count(*)::int` }).from(ledgerEntries);
+  const count = wholeTaka(existing?.count);
+  if (count > 0)
+    throw new Error(
+      `The go-live date cannot move: ${count} ledger ${count === 1 ? "entry" : "entries"} already exist, and moving it would leave history before the books began. History is never rewritten.`,
+    );
+  await db.update(settings).set({ value: goLiveDate }).where(eq(settings.key, GO_LIVE_SETTING_KEY));
+  return goLiveDate;
 }
 
 /** Wallet balances always come from cash-affecting entries, never stored. */
@@ -486,25 +612,26 @@ export async function getHolderPosition(holderId: string): Promise<HolderPositio
   const [holder] = await db.select().from(capitalHolders).where(eq(capitalHolders.id, id)).limit(1);
   if (!holder) return null;
 
-  const signed = (kind: "capital_contribution" | "drawing" | "profit_distribution") =>
+  const signed = (kind: "opening_capital" | "capital_contribution" | "drawing" | "profit_distribution") =>
     sql<string>`coalesce(sum(case when ${ledgerEntries.kind} = ${kind} then (case when ${ledgerEntries.direction} = 'in' then ${ledgerEntries.amount} else -${ledgerEntries.amount} end) else 0 end), 0)::bigint`;
   const [sums] = await db
     .select({
-      contributions: signed("capital_contribution"),
+      opening: signed("opening_capital"),
+      laterContributions: signed("capital_contribution"),
       drawings: signed("drawing"),
       distributions: signed("profit_distribution"),
-      opening: sql<string>`coalesce(sum(case when ${ledgerEntries.kind} = 'capital_contribution' and ${ledgerEntries.groupId} = ${OPENING_CAPITAL_GROUP} then (case when ${ledgerEntries.direction} = 'in' then ${ledgerEntries.amount} else -${ledgerEntries.amount} end) else 0 end), 0)::bigint`,
     })
     .from(ledgerEntries)
     .where(eq(ledgerEntries.holderId, id));
 
-  const contributions = wholeTaka(sums?.contributions);
+  const openingContribution = wholeTaka(sums?.opening);
+  const contributions = openingContribution + wholeTaka(sums?.laterContributions);
   const drawings = 0 - wholeTaka(sums?.drawings);
   const distributions = 0 - wholeTaka(sums?.distributions);
   const retainedProfit = await getRetainedProfit();
   return {
     holder,
-    openingContribution: wholeTaka(sums?.opening),
+    openingContribution,
     contributions,
     drawings,
     distributions,

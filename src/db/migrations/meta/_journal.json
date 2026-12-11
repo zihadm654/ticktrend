@@ -22,6 +22,13 @@
       "when": 1796982894800,
       "tag": "0002_faulty_slayback",
       "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1796986130914,
+      "tag": "0003_safe_shiva",
+      "breakpoints": true
     }
   ]
 }

@@ -7,21 +7,27 @@ import { capitalHolders, expenseCategories, ledgerEntries } from "@/db/schema";
 import { requireAdmin } from "@/lib/admin/session";
 import { validationFailure, type ActionResult } from "@/lib/admin/schema";
 import { isAccountingEnabled } from "./availability";
+import { ensureDefaultMoneyAccounts } from "./accounts";
 import { ownershipProblem } from "./distribution";
 import {
   postEntry,
   postDistribution as postDistributionEntries,
+  moveGoLiveDate as moveGoLiveDateEntry,
+  startBooks,
   voidEntry,
   getEntry,
 } from "./ledger";
+import { getGoLiveDate } from "./settings";
 import {
   distributionInputSchema,
   expenseCategoryInputSchema,
   expenseInputSchema,
+  goLiveDateInputSchema,
   holderMovementInputSchema,
   holdersInputSchema,
   idListSchema,
   ledgerIdSchema,
+  openingSetupSchema,
 } from "./schema";
 
 /**
@@ -31,6 +37,10 @@ import {
 
 const disabled: ActionResult = { ok: false, message: "Accounting is switched off for this store." };
 const invalidRequest: ActionResult = { ok: false, message: "Invalid request." };
+const notStarted: ActionResult = {
+  ok: false,
+  message: "The books have not started. Set a go-live date and opening position first.",
+};
 
 function failure(error: unknown): ActionResult {
   if (error instanceof z.ZodError) return validationFailure(error);
@@ -38,7 +48,7 @@ function failure(error: unknown): ActionResult {
   return {
     ok: false,
     message:
-      /^(Entries cannot|Money account|Holder|Expense category|Order not found|A \w+ entry cannot|Ledger entry|This entry|A reversal|The active holders|At least one holder|Active holders|Ownership|Every paid holder|Every existing holder|Some holders|The distribution|Each holder|Each distribution|A distribution)/.test(
+      /^(Entries cannot|Money account|Add a money account|Holder|Expense category|Order not found|A \w+ entry cannot|Ledger entry|This entry|A reversal|The active holders|At least one holder|Active holders|Ownership|Every paid holder|Every existing holder|Some holders|Each money account|Each holder|The distribution|Each distribution|A distribution|The ledger already has entries|The books have already started|The books have not started|The go-live date cannot move)/.test(
         message,
       )
         ? message
@@ -53,6 +63,7 @@ function refresh() {
 export async function createExpense(input: unknown): Promise<ActionResult> {
   const user = await requireAdmin();
   if (!isAccountingEnabled()) return disabled;
+  if (!(await getGoLiveDate())) return notStarted;
   const parsed = expenseInputSchema.safeParse(input);
   if (!parsed.success) return validationFailure(parsed.error);
   try {
@@ -266,6 +277,7 @@ export async function postHolderMovement(
 ): Promise<ActionResult> {
   const user = await requireAdmin();
   if (!isAccountingEnabled()) return disabled;
+  if (!(await getGoLiveDate())) return notStarted;
   if (!ledgerIdSchema.safeParse(holderId).success) return invalidRequest;
   if (kind !== "capital_contribution" && kind !== "drawing") return invalidRequest;
   const parsed = holderMovementInputSchema.safeParse(input);
@@ -302,6 +314,7 @@ export async function postHolderMovement(
 export async function postDistribution(input: unknown): Promise<ActionResult> {
   const user = await requireAdmin();
   if (!isAccountingEnabled()) return disabled;
+  if (!(await getGoLiveDate())) return notStarted;
   const parsed = distributionInputSchema.safeParse(input);
   if (!parsed.success) return validationFailure(parsed.error);
   const holderIds = new Set(parsed.data.allocations.map((part) => part.holderId));
@@ -323,6 +336,64 @@ export async function postDistribution(input: unknown): Promise<ActionResult> {
     });
     refreshHolders();
     return { ok: true, message: `Distribution recorded across ${result.entries.length} ${result.entries.length === 1 ? "holder" : "holders"}.`, id: result.groupId };
+  } catch (error) {
+    return failure(error);
+  }
+}
+
+function refreshBooks() {
+  revalidatePath("/admin/books", "layout");
+  revalidatePath("/admin");
+}
+
+/**
+ * Recovery for a store that has not seeded yet: create the wallets implied by
+ * its configured payment methods. Safe to press twice; an existing wallet wins.
+ */
+export async function createDefaultWallets(): Promise<ActionResult> {
+  await requireAdmin();
+  if (!isAccountingEnabled()) return disabled;
+  if (await getGoLiveDate())
+    return { ok: false, message: "The books have already started, so wallets cannot be replaced." };
+  try {
+    const created = await ensureDefaultMoneyAccounts();
+    refreshBooks();
+    return created
+      ? { ok: true, message: `${created} ${created === 1 ? "wallet" : "wallets"} created from the store config.` }
+      : { ok: false, message: "Wallets already exist. Reload the page to see them." };
+  } catch (error) {
+    return failure(error);
+  }
+}
+
+/**
+ * The one setup write: go-live date plus opening position, in one transaction.
+ * A second save is refused by the ledger rather than duplicating opening rows.
+ */
+export async function setupBooks(input: unknown): Promise<ActionResult> {
+  const user = await requireAdmin();
+  if (!isAccountingEnabled()) return disabled;
+  const parsed = openingSetupSchema.safeParse(input);
+  if (!parsed.success) return validationFailure(parsed.error);
+  try {
+    const result = await startBooks({ ...parsed.data, actor: user.id });
+    refreshBooks();
+    return { ok: true, message: `Books started on ${result.goLiveDate}.`, id: result.goLiveDate };
+  } catch (error) {
+    return failure(error);
+  }
+}
+
+/** Allowed only while no entry exists; otherwise the ledger refuses the move. */
+export async function changeGoLiveDate(date: unknown): Promise<ActionResult> {
+  await requireAdmin();
+  if (!isAccountingEnabled()) return disabled;
+  const parsed = goLiveDateInputSchema.safeParse(date);
+  if (!parsed.success) return validationFailure(parsed.error);
+  try {
+    const next = await moveGoLiveDateEntry(parsed.data);
+    refreshBooks();
+    return { ok: true, message: `Books now begin on ${next}.`, id: next };
   } catch (error) {
     return failure(error);
   }

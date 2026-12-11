@@ -49,3 +49,12 @@ statement. Keeps the single-admin model in the spec intact. See user story 20 in
 A distribution splits by profit share and must sum exactly to the total. Integer
 basis points and largest-remainder allocation, no floats, consistent with the
 repo's money invariant.
+
+## 2026-12-11 — Opening capital is its own non-cash kind
+
+Opening capital uses `opening_capital`, not `capital_contribution`. A
+contribution moves cash into a wallet, while opening capital is the holders'
+claim on the starting position already recorded by the opening balances. Reusing
+the contribution kind would either double-count the opening cash or need a lying
+`affects_cash` flag, which the database check forbids. Later contributions stay
+the cash-moving `capital_contribution`; holder position adds both.
