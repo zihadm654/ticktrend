@@ -3,12 +3,26 @@ import { count, eq, inArray, sql } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { z } from "@/lib/zod";
 import { db } from "@/db";
-import { expenseCategories, ledgerEntries } from "@/db/schema";
+import { capitalHolders, expenseCategories, ledgerEntries } from "@/db/schema";
 import { requireAdmin } from "@/lib/admin/session";
 import { validationFailure, type ActionResult } from "@/lib/admin/schema";
 import { isAccountingEnabled } from "./availability";
-import { postEntry, voidEntry, getEntry } from "./ledger";
-import { expenseCategoryInputSchema, expenseInputSchema, idListSchema, ledgerIdSchema } from "./schema";
+import { ownershipProblem } from "./distribution";
+import {
+  postEntry,
+  postDistribution as postDistributionEntries,
+  voidEntry,
+  getEntry,
+} from "./ledger";
+import {
+  distributionInputSchema,
+  expenseCategoryInputSchema,
+  expenseInputSchema,
+  holderMovementInputSchema,
+  holdersInputSchema,
+  idListSchema,
+  ledgerIdSchema,
+} from "./schema";
 
 /**
  * Expense writes. Every action is admin-guarded, validates its own arguments and
@@ -24,7 +38,7 @@ function failure(error: unknown): ActionResult {
   return {
     ok: false,
     message:
-      /^(Entries cannot|Money account|Holder|Expense category|Order not found|A \w+ entry cannot|Ledger entry|This entry|A reversal)/.test(
+      /^(Entries cannot|Money account|Holder|Expense category|Order not found|A \w+ entry cannot|Ledger entry|This entry|A reversal|The active holders|At least one holder|Active holders|Ownership|Every paid holder|Every existing holder|Some holders|The distribution|Each holder|Each distribution|A distribution)/.test(
         message,
       )
         ? message
@@ -182,6 +196,133 @@ export async function reorderExpenseCategories(ids: unknown): Promise<ActionResu
     });
     refresh();
     return { ok: true, message: "Category order saved." };
+  } catch (error) {
+    return failure(error);
+  }
+}
+
+function refreshHolders() {
+  revalidatePath("/admin/holders", "layout");
+}
+
+/**
+ * Save the whole holder set at once. Ownership is a split, so a single-row save
+ * cannot move from one owner to two; validating the set in one transaction keeps
+ * the 100% rule true after every write.
+ */
+export async function saveHolders(rows: unknown): Promise<ActionResult> {
+  await requireAdmin();
+  if (!isAccountingEnabled()) return disabled;
+  const parsed = holdersInputSchema.safeParse(rows);
+  if (!parsed.success) return validationFailure(parsed.error);
+  const providedIds = parsed.data.flatMap((row) => (row.id ? [row.id] : []));
+  if (new Set(providedIds).size !== providedIds.length) return invalidRequest;
+  try {
+    await db.transaction(async (tx) => {
+      const existing = await tx.select({ id: capitalHolders.id }).from(capitalHolders);
+      const existingIds = new Set(existing.map((holder) => holder.id));
+      if (providedIds.some((id) => !existingIds.has(id)))
+        throw new Error("Some holders no longer exist. Reload the page.");
+      if (providedIds.length !== existingIds.size)
+        throw new Error("Every existing holder must be included. Reload the page.");
+
+      const problem = ownershipProblem(parsed.data);
+      if (problem) throw new Error(problem);
+
+      for (const row of parsed.data) {
+        if (row.id) {
+          await tx
+            .update(capitalHolders)
+            .set({
+              name: row.name,
+              ownershipBp: row.ownershipBp,
+              profitShareBp: row.profitShareBp,
+              note: row.note ?? null,
+              isActive: row.isActive,
+            })
+            .where(eq(capitalHolders.id, row.id));
+        } else {
+          await tx.insert(capitalHolders).values({
+            name: row.name,
+            ownershipBp: row.ownershipBp,
+            profitShareBp: row.profitShareBp,
+            note: row.note ?? null,
+            isActive: row.isActive,
+          });
+        }
+      }
+    });
+    refreshHolders();
+    return { ok: true, message: "Holders saved. Ownership totals 100%." };
+  } catch (error) {
+    return failure(error);
+  }
+}
+
+export async function postHolderMovement(
+  holderId: string,
+  kind: "capital_contribution" | "drawing",
+  input: unknown,
+): Promise<ActionResult> {
+  const user = await requireAdmin();
+  if (!isAccountingEnabled()) return disabled;
+  if (!ledgerIdSchema.safeParse(holderId).success) return invalidRequest;
+  if (kind !== "capital_contribution" && kind !== "drawing") return invalidRequest;
+  const parsed = holderMovementInputSchema.safeParse(input);
+  if (!parsed.success) return validationFailure(parsed.error);
+  try {
+    const [holder] = await db
+      .select({ id: capitalHolders.id, isActive: capitalHolders.isActive })
+      .from(capitalHolders)
+      .where(eq(capitalHolders.id, holderId))
+      .limit(1);
+    if (!holder) return { ok: false, message: "Holder not found." };
+    if (!holder.isActive) return { ok: false, message: "This holder is switched off. Switch them on before posting a movement." };
+    const entry = await postEntry({
+      occurredAt: parsed.data.occurredAt,
+      kind,
+      direction: kind === "capital_contribution" ? "in" : "out",
+      amount: parsed.data.amount,
+      moneyAccountId: parsed.data.moneyAccountId,
+      holderId,
+      note: parsed.data.note,
+      actor: user.id,
+    });
+    refreshHolders();
+    return {
+      ok: true,
+      message: kind === "capital_contribution" ? "Capital contribution recorded." : "Drawing recorded.",
+      id: entry.id,
+    };
+  } catch (error) {
+    return failure(error);
+  }
+}
+
+export async function postDistribution(input: unknown): Promise<ActionResult> {
+  const user = await requireAdmin();
+  if (!isAccountingEnabled()) return disabled;
+  const parsed = distributionInputSchema.safeParse(input);
+  if (!parsed.success) return validationFailure(parsed.error);
+  const holderIds = new Set(parsed.data.allocations.map((part) => part.holderId));
+  if (holderIds.size !== parsed.data.allocations.length) return invalidRequest;
+  try {
+    const active = await db
+      .select({ id: capitalHolders.id })
+      .from(capitalHolders)
+      .where(eq(capitalHolders.isActive, true));
+    if (active.length !== holderIds.size || active.some((holder) => !holderIds.has(holder.id)))
+      return { ok: false, message: "Include every active holder in the distribution." };
+    const result = await postDistributionEntries({
+      occurredAt: parsed.data.occurredAt,
+      moneyAccountId: parsed.data.moneyAccountId,
+      total: parsed.data.total,
+      allocations: parsed.data.allocations,
+      note: parsed.data.note,
+      actor: user.id,
+    });
+    refreshHolders();
+    return { ok: true, message: `Distribution recorded across ${result.entries.length} ${result.entries.length === 1 ? "holder" : "holders"}.`, id: result.groupId };
   } catch (error) {
     return failure(error);
   }

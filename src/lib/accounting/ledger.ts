@@ -10,8 +10,11 @@ import {
   type LedgerEntryKind,
 } from "@/db/schema";
 import { CONFIRMED_OR_LATER } from "@/lib/admin/revenue";
+import { createId } from "@/lib/id";
 import { ADMIN_TIME_ZONE } from "@/lib/admin/format";
 import { assertAccountingEnabled } from "./availability";
+import { OPENING_CAPITAL_GROUP } from "./constants";
+import { profitShareOf } from "./distribution";
 import {
   affectsCash,
   allowedDirections,
@@ -373,4 +376,140 @@ export async function getEntry(id: string): Promise<typeof ledgerEntries.$inferS
   const entryId = ledgerIdSchema.parse(id);
   const [entry] = await db.select().from(ledgerEntries).where(eq(ledgerEntries.id, entryId)).limit(1);
   return entry ?? null;
+}
+
+export type DistributionAllocation = { holderId: string; amount: number };
+
+/**
+ * One distribution event: a row per paid holder, all sharing a group id, posted
+ * only when the parts add up to the total. Individual parts are chosen by the
+ * caller (which uses `splitByProfitShare`) and validated here.
+ */
+export async function postDistribution(input: {
+  occurredAt: string;
+  moneyAccountId: string;
+  total: number;
+  allocations: DistributionAllocation[];
+  note?: string;
+  actor: string;
+}): Promise<{ groupId: string; entries: (typeof ledgerEntries.$inferSelect)[] }> {
+  assertAccountingEnabled();
+  const occurredAt = ledgerEntryInputSchema.shape.occurredAt.parse(input.occurredAt);
+  const moneyAccountId = ledgerIdSchema.parse(input.moneyAccountId);
+  if (!Number.isSafeInteger(input.total) || input.total <= 0)
+    throw new Error("The distribution total must be a positive integer.");
+  if (!input.allocations.length) throw new Error("A distribution needs at least one holder.");
+  const ids = input.allocations.map((part) => ledgerIdSchema.parse(part.holderId));
+  if (new Set(ids).size !== ids.length) throw new Error("Each holder can appear only once in a distribution.");
+  let sum = 0;
+  for (const part of input.allocations) {
+    if (!Number.isSafeInteger(part.amount) || part.amount < 0)
+      throw new Error("Each distribution part must be a non-negative integer.");
+    sum += part.amount;
+  }
+  if (sum !== input.total) throw new Error("The distribution parts must add up to the total.");
+
+  const goLive = await getGoLiveDate();
+  if (goLive && occurredAt < goLive)
+    throw new Error(`Entries cannot be dated before the books began on ${goLive}.`);
+  const [account] = await db
+    .select({ isActive: moneyAccounts.isActive })
+    .from(moneyAccounts)
+    .where(eq(moneyAccounts.id, moneyAccountId))
+    .limit(1);
+  if (!account) throw new Error("Money account not found.");
+  if (!account.isActive) throw new Error("Money account is inactive.");
+
+  const holders = await db
+    .select({ id: capitalHolders.id })
+    .from(capitalHolders)
+    .where(and(inArray(capitalHolders.id, ids), eq(capitalHolders.isActive, true)));
+  if (holders.length !== ids.length) throw new Error("Every paid holder must be active.");
+
+  const groupId = createId();
+  const entries = await db.transaction(async (tx) => {
+    const saved: (typeof ledgerEntries.$inferSelect)[] = [];
+    for (const part of input.allocations) {
+      if (part.amount === 0) continue;
+      const [entry] = await tx
+        .insert(ledgerEntries)
+        .values({
+          occurredAt,
+          kind: "profit_distribution",
+          direction: "out",
+          amount: part.amount,
+          affectsCash: true,
+          moneyAccountId,
+          holderId: part.holderId,
+          groupId,
+          note: input.note ?? null,
+          actor: input.actor,
+        })
+        .returning();
+      saved.push(entry);
+    }
+    return saved;
+  });
+  return { groupId, entries };
+}
+
+/** Cumulative trading profit minus distributions paid. Never posted as a row. */
+export async function getRetainedProfit(): Promise<number> {
+  assertAccountingEnabled();
+  const [row] = await db
+    .select({ total: signedTotal })
+    .from(ledgerEntries)
+    .where(inArray(ledgerEntries.kind, [...PROFIT_KINDS, "profit_distribution"]));
+  return wholeTaka(row?.total);
+}
+
+export type HolderPosition = {
+  holder: typeof capitalHolders.$inferSelect;
+  /** Capital put in at go-live, separated from later contributions. */
+  openingContribution: number;
+  /** All capital contributions, including the opening one. */
+  contributions: number;
+  /** Lifetime drawings, reported as a positive amount taken out. */
+  drawings: number;
+  /** Lifetime distributions, reported as a positive amount taken out. */
+  distributions: number;
+  /** Opening + later contributions − drawings − distributions. */
+  capital: number;
+  retainedProfit: number;
+  /** Their share of retained profit; computed, never a ledger entry. */
+  profitShareOfRetained: number;
+};
+
+export async function getHolderPosition(holderId: string): Promise<HolderPosition | null> {
+  assertAccountingEnabled();
+  const id = ledgerIdSchema.parse(holderId);
+  const [holder] = await db.select().from(capitalHolders).where(eq(capitalHolders.id, id)).limit(1);
+  if (!holder) return null;
+
+  const signed = (kind: "capital_contribution" | "drawing" | "profit_distribution") =>
+    sql<string>`coalesce(sum(case when ${ledgerEntries.kind} = ${kind} then (case when ${ledgerEntries.direction} = 'in' then ${ledgerEntries.amount} else -${ledgerEntries.amount} end) else 0 end), 0)::bigint`;
+  const [sums] = await db
+    .select({
+      contributions: signed("capital_contribution"),
+      drawings: signed("drawing"),
+      distributions: signed("profit_distribution"),
+      opening: sql<string>`coalesce(sum(case when ${ledgerEntries.kind} = 'capital_contribution' and ${ledgerEntries.groupId} = ${OPENING_CAPITAL_GROUP} then (case when ${ledgerEntries.direction} = 'in' then ${ledgerEntries.amount} else -${ledgerEntries.amount} end) else 0 end), 0)::bigint`,
+    })
+    .from(ledgerEntries)
+    .where(eq(ledgerEntries.holderId, id));
+
+  const contributions = wholeTaka(sums?.contributions);
+  const drawings = 0 - wholeTaka(sums?.drawings);
+  const distributions = 0 - wholeTaka(sums?.distributions);
+  const retainedProfit = await getRetainedProfit();
+  return {
+    holder,
+    openingContribution: wholeTaka(sums?.opening),
+    contributions,
+    drawings,
+    distributions,
+    capital: contributions - drawings - distributions,
+    retainedProfit,
+    profitShareOfRetained: profitShareOf(retainedProfit, holder.profitShareBp),
+  };
 }

@@ -63,3 +63,35 @@ export const expenseCategoryInputSchema = z.object({
 export type ExpenseCategoryInput = z.infer<typeof expenseCategoryInputSchema>;
 
 export const idListSchema = z.array(id).min(1).max(200);
+
+export const holderInputSchema = z.object({
+  id: id.optional(),
+  name: z.string().trim().min(1).max(120),
+  ownershipBp: z.int().min(0).max(10_000),
+  profitShareBp: z.int().min(0).max(10_000),
+  note: z.string().trim().max(500).optional(),
+  isActive: z.boolean(),
+});
+export type HolderInput = z.infer<typeof holderInputSchema>;
+
+export const holdersInputSchema = z.array(holderInputSchema).min(1).max(20);
+
+export const holderMovementInputSchema = z.object({
+  occurredAt: ledgerDate,
+  moneyAccountId: id,
+  amount: z.int().positive().max(2_147_483_647),
+  note: z.string().trim().max(1000).optional(),
+});
+export type HolderMovementInput = z.infer<typeof holderMovementInputSchema>;
+
+export const distributionInputSchema = z.object({
+  occurredAt: ledgerDate,
+  moneyAccountId: id,
+  total: z.int().positive().max(2_147_483_647),
+  note: z.string().trim().max(1000).optional(),
+  allocations: z
+    .array(z.object({ holderId: id, amount: z.int().min(0).max(2_147_483_647) }))
+    .min(1)
+    .max(20),
+});
+export type DistributionInput = z.infer<typeof distributionInputSchema>;

@@ -19,7 +19,7 @@ what they are owed.
 
 **Blocked by:** 02
 
-**Status:** ready-for-agent
+**Status:** done
 
 - [ ] Summing ownership across active holders to something other than 100% is
       refused, including when deactivating a holder would break the total.
@@ -35,3 +35,31 @@ what they are owed.
 - [ ] Every action is admin-guarded and every input is validated server side.
 - [ ] The holder page works at 360 px.
 - [ ] `pnpm lint`, `pnpm typecheck` and `pnpm test` pass.
+
+## Comments
+
+Landed as `feat(accounting): holders, capital movements and profit distributions`.
+
+- `/admin/holders` edits the whole holder set in one save, which is what makes
+  "active ownership totals exactly 100%" checkable on every write. New holders
+  can be added switched off and shares moved in the same transaction; the
+  database check constraints still bound each share to 0–10000.
+- `/admin/holders/[id]` shows the position (opening capital, later
+  contributions, drawings, distributions, closing capital, retained-profit
+  share) and posts a capital contribution or drawing. Drawings and
+  distributions are separate columns and separate rows throughout.
+- Profit distribution lives on the holders index: one total, split by profit
+  share with largest-remainder rounding, editable parts, and a save that is
+  refused unless the parts sum to the total. Every active holder gets one row
+  sharing a `group_id`.
+- `src/lib/accounting/distribution.ts` is pure integer maths shared by the
+  preview in the browser and the server: `splitByProfitShare` always sums to the
+  total and `ownershipProblem` is the single 100% rule.
+- `getHolderPosition` and `getRetainedProfit` derive the holder's share of
+  retained profit; reading them writes nothing, so profit changes move the share
+  without creating ledger entries.
+- `tests/accounting-holders.test.ts` covers thirds/sevenths/one-taka and
+  normalised splits, the ownership rule including deactivation, grouped
+  distribution rows on each holder page, drawings kept apart from distributions,
+  computed retained-profit shares with a stable entry count, distribution
+  validation, and server-side holder/movement/distribution input checks.

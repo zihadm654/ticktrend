@@ -48,6 +48,21 @@ export const CAPITAL_KINDS = ["capital_contribution", "drawing", "profit_distrib
 
 const NON_CASH = new Set<LedgerEntryKind>(NON_CASH_KINDS);
 
+/** Human labels for tables and statements. */
+export const KIND_LABELS: Record<LedgerEntryKind, string> = {
+  opening_balance: "Opening balance",
+  sale_collection: "Sale collection",
+  sale_return: "Sale return",
+  cogs: "Cost of goods",
+  cogs_return: "Cost returned",
+  inventory_purchase: "Stock purchase",
+  expense: "Expense",
+  capital_contribution: "Capital in",
+  drawing: "Drawing",
+  profit_distribution: "Profit distribution",
+  adjustment: "Adjustment",
+};
+
 /** Only COGS rows are non-cash; the database enforces this same rule. */
 export const affectsCash = (kind: LedgerEntryKind): boolean => !NON_CASH.has(kind);
 
