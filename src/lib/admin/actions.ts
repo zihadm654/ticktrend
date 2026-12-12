@@ -42,7 +42,7 @@ function failure(error: unknown): ActionResult {
   return {
     ok: false,
     message:
-      /^(Product not found|A variant|Stock changed|A removed|Order not found|Invalid order|Insufficient stock|Cannot confirm|An ordered|A cancellation|Courier name|A transition)/.test(
+      /^(Product not found|A variant|Stock changed|A removed|Order not found|Invalid order|Insufficient stock|Cannot confirm|An ordered|A cancellation|Courier name|A transition|No active \w+ money account)/.test(
         message,
       )
         ? message

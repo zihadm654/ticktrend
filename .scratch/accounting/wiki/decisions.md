@@ -58,3 +58,11 @@ claim on the starting position already recorded by the opening balances. Reusing
 the contribution kind would either double-count the opening cash or need a lying
 `affects_cash` flag, which the database check forbids. Later contributions stay
 the cash-moving `capital_contribution`; holder position adds both.
+
+## 2026-12-12 — A return happens after delivery
+
+`delivered` now allows `returned`. The accounting contract says a return is a
+real event that nets a delivered sale to zero, which is impossible if delivery
+is terminal. Returns from `shipped` still work as refused parcels and post
+nothing, because no cash was collected in the books. The general order spec and
+tests were updated with the same transition.

@@ -51,7 +51,7 @@ async function timeline(id: string) { return database.db.select().from(orderEven
 const actor = { actor: "fixture-admin" };
 
 test("all 49 transition pairs match the specification", () => {
-  const allowed: Record<OrderStatus, OrderStatus[]> = { pending: ["confirmed", "cancelled"], confirmed: ["packed", "cancelled"], packed: ["shipped", "cancelled"], shipped: ["delivered", "returned"], delivered: [], cancelled: [], returned: [] };
+  const allowed: Record<OrderStatus, OrderStatus[]> = { pending: ["confirmed", "cancelled"], confirmed: ["packed", "cancelled"], packed: ["shipped", "cancelled"], shipped: ["delivered", "returned"], delivered: ["returned"], cancelled: [], returned: [] };
   for (const from of orderStatus.enumValues) for (const to of orderStatus.enumValues) {
     assert.equal(helpers.canTransition(from, to), allowed[from].includes(to));
     if (!allowed[from].includes(to)) assert.throws(() => helpers.assertTransition(from, to));
@@ -105,18 +105,21 @@ test("cancellation restores stock only after confirmation; return restores once"
     assert.equal(await stock(item.id), 8);
   }
 });
-test("delivery is terminal and deleted products leave order snapshots intact", async () => {
+test("a delivered order can be returned once and deleted products leave order snapshots intact", async () => {
   const item = await variant(5); const order = await pending([{ id: item.id, quantity: 1 }]);
   await helpers.transitionOrder(order.id, "confirmed", actor);
   await helpers.transitionOrder(order.id, "packed", actor);
   await helpers.transitionOrder(order.id, "shipped", { ...actor, courierName: "Fixture Courier", trackingId: "DEMO-2" });
   await helpers.transitionOrder(order.id, "delivered", actor);
-  await assert.rejects(helpers.transitionOrder(order.id, "returned", actor));
   assert.equal(await stock(item.id), 4);
+  await helpers.transitionOrder(order.id, "returned", actor);
+  assert.equal(await stock(item.id), 5);
+  await assert.rejects(helpers.transitionOrder(order.id, "returned", actor));
+  assert.equal(await stock(item.id), 5);
   await database.db.delete(productVariants).where(eq(productVariants.id, item.id));
   const [snapshot] = await database.db.select().from(orderItems).where(eq(orderItems.orderId, order.id));
   assert.equal(snapshot.variantId, null); assert.equal(snapshot.productName, "Frozen product"); assert.equal(snapshot.lineTotal, 100);
-  assert.equal((await timeline(order.id)).length, 5);
+  assert.equal((await timeline(order.id)).length, 6);
 });
 test("empty and deleted-variant orders cannot be confirmed", async () => {
   const empty = await pending([]);

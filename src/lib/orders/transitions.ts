@@ -7,6 +7,7 @@ import {
   productVariants,
   type OrderStatus,
 } from "@/db/schema";
+import { isAccountingEnabled } from "@/lib/accounting/availability";
 
 import { ORDER_TRANSITIONS } from "./matrix";
 export { ORDER_TRANSITIONS } from "./matrix";
@@ -27,6 +28,8 @@ export type TransitionDetails = {
   paymentVerified?: boolean;
   /** Used by seed/import to preserve historical event times. */
   occurredAt?: Date;
+  /** Seed/import sets this off so historical fixtures do not post to live books. */
+  accounting?: boolean;
 };
 
 /** Callers must authorize admin actions before calling this server-side helper. */
@@ -67,6 +70,11 @@ export async function transitionOrderInTransaction(
   const restoring =
     (to === "cancelled" && order.status !== "pending") || to === "returned";
   const occurredAt = details.occurredAt ?? new Date();
+  const accounting = isAccountingEnabled() && details.accounting !== false;
+  if (accounting && confirming) {
+    const { freezeOrderCosts } = await import("@/lib/accounting/orders");
+    await freezeOrderCosts(tx, orderId, occurredAt);
+  }
   if (confirming || restoring) {
     const items = await tx
       .select()
@@ -146,5 +154,13 @@ export async function transitionOrderInTransaction(
     createdAt: occurredAt,
     updatedAt: occurredAt,
   });
+  if (accounting && to === "delivered") {
+    const { postOrderDelivered } = await import("@/lib/accounting/orders");
+    await postOrderDelivered(tx, updated, details.actor, occurredAt);
+  }
+  if (accounting && to === "returned") {
+    const { postOrderReturned } = await import("@/lib/accounting/orders");
+    await postOrderReturned(tx, updated, details.actor, occurredAt);
+  }
   return updated;
 }

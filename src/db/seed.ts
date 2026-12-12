@@ -207,7 +207,7 @@ async function seedOrders(tx: DbTransaction, now: Date, adminId: string) {
     ]);
     for (const [step, to] of path.entries()) {
       await transitionOrderInTransaction(tx, orderId, to, {
-        actor: adminId, occurredAt: at([1, 18, 30, 100][step]),
+        actor: adminId, occurredAt: at([1, 18, 30, 100][step]), accounting: false,
         cancelledReason: to === "cancelled" ? index === 12 ? "Customer declined" : "Customer requested cancellation before dispatch" : undefined,
         courierName: to === "shipped" ? "Demo Parcel Service" : undefined,
         trackingId: to === "shipped" ? `DEMO-TRACK-${index + 1}` : undefined,

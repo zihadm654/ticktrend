@@ -227,7 +227,7 @@ pending   -> confirmed | cancelled
 confirmed -> packed | cancelled
 packed    -> shipped | cancelled
 shipped   -> delivered | returned
-delivered -> (terminal)
+delivered -> returned
 cancelled -> (terminal)
 returned  -> (terminal)
 ```

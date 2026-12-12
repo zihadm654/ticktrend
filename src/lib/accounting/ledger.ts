@@ -1,5 +1,5 @@
 import { and, desc, eq, gte, inArray, isNull, lte, sql } from "drizzle-orm";
-import { db } from "@/db";
+import { db, type DbExecutor, type DbTransaction } from "@/db";
 import {
   capitalHolders,
   expenseCategories,
@@ -87,17 +87,32 @@ function periodRange(period: LedgerPeriod) {
 
 /** Post exactly one entry. The only way a row enters the ledger. */
 export async function postEntry(input: unknown): Promise<typeof ledgerEntries.$inferSelect> {
+  return postEntryWith(db, input);
+}
+
+/** The order pipeline posts inside the status-change transaction, never beside it. */
+export async function postEntryInTransaction(
+  tx: DbTransaction,
+  input: unknown,
+): Promise<typeof ledgerEntries.$inferSelect> {
+  return postEntryWith(tx, input);
+}
+
+async function postEntryWith(
+  executor: DbExecutor,
+  input: unknown,
+): Promise<typeof ledgerEntries.$inferSelect> {
   assertAccountingEnabled();
   const entry = ledgerEntryInputSchema.parse(input);
   const directions = allowedDirections(entry.kind);
   if (!directions.includes(entry.direction))
     throw new Error(`A ${entry.kind} entry cannot move ${entry.direction}.`);
 
-  const goLive = await getGoLiveDate();
+  const goLive = await getGoLiveDate(executor);
   if (goLive && entry.occurredAt < goLive)
     throw new Error(`Entries cannot be dated before the books began on ${goLive}.`);
 
-  const [account] = await db
+  const [account] = await executor
     .select({ id: moneyAccounts.id, isActive: moneyAccounts.isActive })
     .from(moneyAccounts)
     .where(eq(moneyAccounts.id, entry.moneyAccountId))
@@ -106,7 +121,7 @@ export async function postEntry(input: unknown): Promise<typeof ledgerEntries.$i
   if (!account.isActive) throw new Error("Money account is inactive.");
 
   if (entry.holderId) {
-    const [holder] = await db
+    const [holder] = await executor
       .select({ id: capitalHolders.id })
       .from(capitalHolders)
       .where(eq(capitalHolders.id, entry.holderId))
@@ -114,7 +129,7 @@ export async function postEntry(input: unknown): Promise<typeof ledgerEntries.$i
     if (!holder) throw new Error("Holder not found.");
   }
   if (entry.expenseCategoryId) {
-    const [category] = await db
+    const [category] = await executor
       .select({ id: expenseCategories.id })
       .from(expenseCategories)
       .where(eq(expenseCategories.id, entry.expenseCategoryId))
@@ -122,11 +137,11 @@ export async function postEntry(input: unknown): Promise<typeof ledgerEntries.$i
     if (!category) throw new Error("Expense category not found.");
   }
   if (entry.orderId) {
-    const [order] = await db.select({ id: orders.id }).from(orders).where(eq(orders.id, entry.orderId)).limit(1);
+    const [order] = await executor.select({ id: orders.id }).from(orders).where(eq(orders.id, entry.orderId)).limit(1);
     if (!order) throw new Error("Order not found.");
   }
 
-  const [saved] = await db
+  const [saved] = await executor
     .insert(ledgerEntries)
     .values({
       occurredAt: entry.occurredAt,

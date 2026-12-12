@@ -21,7 +21,7 @@ returns leave cleanly.
 
 **Blocked by:** 02
 
-**Status:** ready-for-agent
+**Status:** done
 
 - [ ] Confirming an order freezes its unit costs; editing the variant's price
       afterwards does not change those figures.
@@ -39,3 +39,31 @@ returns leave cleanly.
       existing sandbox suite still passes.
 - [ ] With the flag off, nothing changes anywhere.
 - [ ] `pnpm lint`, `pnpm typecheck` and `pnpm test` pass.
+
+## Comments
+
+Landed as `feat(accounting): order integration for costs, collections and returns`.
+
+- `transitionOrderInTransaction` is the only trigger. With accounting on it
+  freezes costs on confirmation and posts the delivery/return rows inside the
+  same transaction; with the flag off or demo mode on it skips the imports
+  entirely, so every transition behaves exactly as before.
+- Confirmation copies each variant's current cost onto its order line. A line
+  whose variant has no cost stays null, so margin is unknown rather than zero.
+- Delivery posts a cash-affecting `sale_collection` for the order total into the
+  wallet for the payment method (`cod` → cash, `bkash` → bKash, `nagad` → Nagad)
+  and a non-cash `cogs` row for the frozen cost of the known lines. Fully
+  unknown orders post no COGS row at all; partially unknown orders cost only the
+  known lines.
+- `delivered` can now go to `returned`, matching the accounting spec's "the sale
+  happened, then it was undone". The return posts `sale_return` and
+  `cogs_return` against the original amounts, while the existing stock
+  restoration still runs once. A return from `shipped` has no sale in the books
+  and posts nothing.
+- The seed passes `accounting: false` through `TransitionDetails`, so historical
+  demo orders never write live books; ticket 08 can seed the books explicitly.
+- `tests/accounting-orders.test.ts` covers frozen costs surviving later variant
+  edits, one collection plus one COGS per delivery, payment-method wallets, a
+  return netting both sides and restoring stock once, cancel-before-delivery
+  posting nothing, unknown and partial cost, the flag-off no-op, and the ledger
+  totals. Order tests now assert the delivered → returned path.
