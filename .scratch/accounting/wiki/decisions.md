@@ -66,3 +66,20 @@ real event that nets a delivered sale to zero, which is impossible if delivery
 is terminal. Returns from `shipped` still work as refused parcels and post
 nothing, because no cash was collected in the books. The general order spec and
 tests were updated with the same transition.
+
+## 2026-12-12 — A statement has a period, capital is continuous
+
+The printable statement defaults to go-live through today, but accepts any
+range. Its opening figure is capital brought forward, not a fresh opening-balance
+entry: closing capital is the running sum through the range's end, and prior
+contributions, drawings and distributions are folded into the opening line. That
+keeps the statement's own arithmetic closed and stops a chosen range from hiding
+earlier owner money.
+
+## 2026-12-12 — Unknown cost is reported, never zero
+
+COGS contains only frozen known costs, so a null cost line would silently make
+margin look better. `getUnknownCostCoverage` reads delivered order events in the
+period and counts the null-cost lines, which catches a fully unknown order that
+posts no COGS row at all. The books page warns with the affected order and unit
+counts, and the stock panel names in-stock units that have no cost price.

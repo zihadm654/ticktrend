@@ -1974,6 +1974,7 @@ a.admin-kpi:hover .admin-kpi-arrow {
   line-height: 1.15;
   letter-spacing: -0.03em;
   font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
 }
 .admin-kpi-hint {
   color: var(--muted);
@@ -4035,4 +4036,119 @@ a.admin-kpi:hover .admin-kpi-arrow {
 .admin-login-demo a {
   color: var(--ink);
   text-underline-offset: 3px;
+}
+
+/* ---------- Books and printable statements ---------- */
+.admin-statement {
+  width: 100%;
+  max-width: 960px;
+  margin: 0 auto;
+  padding: 32px 24px 64px;
+}
+.admin-statement .admin-page-head {
+  margin-bottom: 20px;
+}
+.admin-statement .admin-panel {
+  margin-bottom: 18px;
+}
+.admin-statement .admin-config dd .admin-tag {
+  margin-left: 8px;
+}
+.admin-statement-foot {
+  margin-top: 18px;
+  color: var(--muted);
+  font-size: 12.5px;
+}
+.admin-table tfoot td {
+  padding: 12px 18px;
+  border-top: 1px solid var(--line);
+  background: #fafaf8;
+}
+
+@media (max-width: 760px) {
+  .admin-statement {
+    padding: 20px 16px 40px;
+  }
+}
+
+@media print {
+  @page {
+    margin: 12mm;
+  }
+  .admin-root {
+    background: #fff;
+  }
+  .admin-sidebar,
+  .admin-topbar,
+  .admin-scrim,
+  .admin-skip,
+  [data-print-hide] {
+    display: none !important;
+  }
+  .admin-shell {
+    display: block;
+  }
+  .admin-main {
+    max-width: none;
+    padding: 0;
+  }
+  .admin-statement {
+    max-width: none;
+    padding: 0;
+  }
+  .admin-statement .admin-page-head {
+    margin-bottom: 12px;
+  }
+  .admin-statement .admin-page-head h1 {
+    font-size: 22px;
+  }
+  .admin-statement .admin-page-head p {
+    font-size: 11px;
+  }
+  .admin-statement .admin-panel {
+    margin-bottom: 10px;
+    padding: 0;
+    border: 0;
+    background: #fff;
+    break-inside: avoid;
+  }
+  .admin-statement .admin-panel-head {
+    margin-bottom: 8px;
+  }
+  .admin-statement .admin-panel-head h2 {
+    font-size: 15px;
+  }
+  .admin-statement .admin-panel-head p {
+    font-size: 11px;
+  }
+  .admin-statement .admin-config > div {
+    padding: 5px 0;
+  }
+  .admin-statement .admin-callout {
+    padding: 8px 10px;
+    font-size: 11px;
+  }
+  .admin-statement .admin-table-card {
+    border-color: #ddd;
+  }
+  .admin-statement .admin-table th,
+  .admin-statement .admin-table td {
+    padding: 5px 8px;
+    font-size: 10.5px;
+  }
+  .admin-statement .admin-table th {
+    background: #fff;
+  }
+  .admin-statement .admin-tag {
+    height: 18px;
+    padding: 0 6px;
+    font-size: 10px;
+  }
+  .admin-statement .admin-empty {
+    padding: 12px;
+  }
+  .admin-statement-foot {
+    margin-top: 10px;
+    font-size: 10.5px;
+  }
 }

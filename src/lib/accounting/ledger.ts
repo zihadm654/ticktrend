@@ -5,6 +5,8 @@ import {
   expenseCategories,
   ledgerEntries,
   moneyAccounts,
+  orderEvents,
+  orderItems,
   orders,
   productVariants,
   settings,
@@ -19,6 +21,7 @@ import { profitShareOf } from "./distribution";
 import {
   affectsCash,
   allowedDirections,
+  CAPITAL_KINDS,
   COGS_KINDS,
   COLLECTION_KINDS,
   oppositeDirection,
@@ -27,6 +30,7 @@ import {
 } from "./kinds";
 import {
   goLiveDateInputSchema,
+  ledgerDate,
   ledgerEntryInputSchema,
   ledgerIdSchema,
   ledgerPeriodSchema,
@@ -434,6 +438,40 @@ export async function getStockAtCost(): Promise<StockAtCost> {
   };
 }
 
+export type UnknownCostCoverage = {
+  /** Orders delivered in the period with at least one line whose frozen cost is null. */
+  orders: number;
+  /** Units on those lines. Their cost is missing from the period's COGS. */
+  units: number;
+};
+
+/**
+ * COGS only contains known frozen costs, so an unknown line silently flatters
+ * margin. Report the missing coverage separately instead of treating it as zero.
+ */
+export async function getUnknownCostCoverage(periodInput: unknown): Promise<UnknownCostCoverage> {
+  assertAccountingEnabled();
+  const period = ledgerPeriodSchema.parse(periodInput);
+  const [row] = await db
+    .select({
+      orders: sql<string>`count(distinct ${orders.id})::bigint`,
+      units: sql<string>`coalesce(sum(${orderItems.quantity}), 0)::bigint`,
+    })
+    .from(orderItems)
+    .innerJoin(orders, eq(orderItems.orderId, orders.id))
+    .innerJoin(
+      orderEvents,
+      and(
+        eq(orderEvents.orderId, orders.id),
+        eq(orderEvents.type, "status_change"),
+        eq(orderEvents.toStatus, "delivered"),
+        sql`(${orderEvents.createdAt} at time zone ${DHAKA})::date between ${period.from} and ${period.to}`,
+      ),
+    )
+    .where(isNull(orderItems.costPrice));
+  return { orders: wholeTaka(row?.orders), units: wholeTaka(row?.units) };
+}
+
 export type LedgerEntryView = typeof ledgerEntries.$inferSelect & {
   moneyAccountName: string | null;
   expenseCategoryName: string | null;
@@ -594,13 +632,22 @@ export async function postDistribution(input: {
   return { groupId, entries };
 }
 
-/** Cumulative trading profit minus distributions paid. Never posted as a row. */
-export async function getRetainedProfit(): Promise<number> {
+/**
+ * Cumulative trading profit minus distributions paid, never posted as a row.
+ * Pass a date to stop the figure at a statement's end.
+ */
+export async function getRetainedProfit(to?: unknown): Promise<number> {
   assertAccountingEnabled();
+  const end = to === undefined ? null : ledgerDate.parse(to);
   const [row] = await db
     .select({ total: signedTotal })
     .from(ledgerEntries)
-    .where(inArray(ledgerEntries.kind, [...PROFIT_KINDS, "profit_distribution"]));
+    .where(
+      and(
+        inArray(ledgerEntries.kind, [...PROFIT_KINDS, "profit_distribution"]),
+        end ? lte(ledgerEntries.occurredAt, end) : undefined,
+      ),
+    );
   return wholeTaka(row?.total);
 }
 
@@ -620,6 +667,25 @@ export type HolderPosition = {
   /** Their share of retained profit; computed, never a ledger entry. */
   profitShareOfRetained: number;
 };
+
+export type HolderShareView = {
+  holder: typeof capitalHolders.$inferSelect;
+  /** Their share of the shop's retained profit; computed, never posted. */
+  profitShareOfRetained: number;
+};
+
+/** Active holders and their computed share of retained profit, for the books page. */
+export async function listHolderShares(): Promise<HolderShareView[]> {
+  assertAccountingEnabled();
+  const [retainedProfit, holders] = await Promise.all([
+    getRetainedProfit(),
+    db.select().from(capitalHolders).where(eq(capitalHolders.isActive, true)).orderBy(capitalHolders.name),
+  ]);
+  return holders.map((holder) => ({
+    holder,
+    profitShareOfRetained: profitShareOf(retainedProfit, holder.profitShareBp),
+  }));
+}
 
 export async function getHolderPosition(holderId: string): Promise<HolderPosition | null> {
   assertAccountingEnabled();
@@ -653,5 +719,82 @@ export async function getHolderPosition(holderId: string): Promise<HolderPositio
     capital: contributions - drawings - distributions,
     retainedProfit,
     profitShareOfRetained: profitShareOf(retainedProfit, holder.profitShareBp),
+  };
+}
+
+export type HolderStatement = {
+  holder: typeof capitalHolders.$inferSelect;
+  period: LedgerPeriod;
+  /** Capital brought forward: everything before the period plus go-live capital. */
+  openingCapital: number;
+  /** Capital paid in during the period. */
+  contributions: number;
+  /** Money taken out as capital during the period, as a positive amount. */
+  drawings: number;
+  /** Profit paid out during the period, as a positive amount and kept apart from drawings. */
+  distributions: number;
+  /** Opening + contributions − drawings − distributions. */
+  closingCapital: number;
+  /** The shop's retained profit up to the statement's end. */
+  retainedProfit: number;
+  /** Their share of that retained profit; computed, never a payment. */
+  profitShareOfRetained: number;
+  movements: LedgerEntryView[];
+};
+
+/**
+ * A printable statement of one holder's capital over a date range. The range
+ * gives the printed page an identity; the closing figure is still the running
+ * capital at its end, never a slice with earlier movements ignored.
+ */
+export async function getHolderStatement(holderId: string, periodInput: unknown): Promise<HolderStatement | null> {
+  assertAccountingEnabled();
+  const id = ledgerIdSchema.parse(holderId);
+  const period = ledgerPeriodSchema.parse(periodInput);
+  const [holder] = await db.select().from(capitalHolders).where(eq(capitalHolders.id, id)).limit(1);
+  if (!holder) return null;
+
+  const signedKind = (kind: "capital_contribution" | "drawing" | "profit_distribution") =>
+    sql<string>`coalesce(sum(case when ${ledgerEntries.kind} = ${kind} then (case when ${ledgerEntries.direction} = 'in' then ${ledgerEntries.amount} else -${ledgerEntries.amount} end) else 0 end), 0)::bigint`;
+
+  const [[closingRow], [periodRow], retainedProfit] = await Promise.all([
+    db
+      .select({ closing: signedTotal })
+      .from(ledgerEntries)
+      .where(
+        and(
+          eq(ledgerEntries.holderId, id),
+          inArray(ledgerEntries.kind, [...CAPITAL_KINDS]),
+          lte(ledgerEntries.occurredAt, period.to),
+        ),
+      ),
+    db
+      .select({
+        contributions: signedKind("capital_contribution"),
+        drawings: signedKind("drawing"),
+        distributions: signedKind("profit_distribution"),
+      })
+      .from(ledgerEntries)
+      .where(and(eq(ledgerEntries.holderId, id), periodRange(period))),
+    getRetainedProfit(period.to),
+  ]);
+
+  const contributions = wholeTaka(periodRow?.contributions);
+  const drawings = 0 - wholeTaka(periodRow?.drawings);
+  const distributions = 0 - wholeTaka(periodRow?.distributions);
+  const closingCapital = wholeTaka(closingRow?.closing);
+  const movements = await listEntries({ holderId: id, period, kinds: CAPITAL_KINDS, limit: 200 });
+
+  return {
+    holder,
+    period,
+    openingCapital: closingCapital - contributions + drawings + distributions,
+    contributions,
+    drawings,
+    distributions,
+    closingCapital,
+    retainedProfit,
+    profitShareOfRetained: profitShareOf(retainedProfit, holder.profitShareBp),
+    movements: movements.entries,
   };
 }

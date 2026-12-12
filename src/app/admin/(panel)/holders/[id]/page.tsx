@@ -49,7 +49,10 @@ export default async function HolderPage({ params }: { params: Promise<{ id: str
         description={`Owns ${(holder.ownershipBp / 100).toLocaleString("en-GB", { maximumFractionDigits: 2 })}% · ${sharePct}% of profit · statement only, no login.`}
         actions={
           <span className="admin-inline">
-            <Link className="admin-btn" href="/admin/holders#distribution">
+            <Link className="admin-btn" href={`/admin/holders/${holder.id}/statement`}>
+              <ReceiptText size={15} /> Statement
+            </Link>
+            <Link className="admin-btn ghost" href="/admin/holders#distribution">
               <HandCoins size={15} /> Pay distribution
             </Link>
             <Link className="admin-btn ghost" href="/admin/holders">

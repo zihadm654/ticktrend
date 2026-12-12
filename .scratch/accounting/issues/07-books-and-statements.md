@@ -31,7 +31,7 @@ when the flag is off or demo mode is on.
 
 **Blocked by:** 03, 04, 05, 06
 
-**Status:** ready-for-agent
+**Status:** done
 
 - [ ] Every figure on the books page reconciles with a direct sum of the ledger
       entries it claims to summarise.
@@ -46,3 +46,35 @@ when the flag is off or demo mode is on.
       exposed as tables and headings for screen readers.
 - [ ] A missing or malformed period falls back to this month rather than erroring.
 - [ ] `pnpm lint`, `pnpm typecheck` and `pnpm test` pass.
+
+## Comments
+
+Landed as `feat(accounting): books report and printable holder statement`.
+
+- The books front door keeps the ticket-05 setup state, then switches to a
+  period report. `parsePeriodParams` defaults a missing, malformed or backwards
+  range to the current Dhaka month instead of throwing at the page boundary.
+- Trading profit is the headline, with collected, cost of goods and expenses as
+  the three figures that produce it. Earned vs collected sits beside a named gap:
+  positive is "confirmed, not yet delivered"; negative is "collected for earlier
+  orders".
+- Cash is a per-wallet table with all-time balances and the period's movement;
+  stock at cost is a separate panel because a restock correctly makes the two
+  disagree. Changing the period leaves balances, retained profit, stock and the
+  go-live marker untouched.
+- Unknown margin is reported separately from COGS. `getUnknownCostCoverage`
+  counts delivered orders with null frozen costs by delivery event, so a fully
+  unknown order still warns even though it posts no COGS row. In-stock units
+  without a cost price get the same warning in the stock panel.
+- The holder statement is its own route outside the admin shell, so print has no
+  navigation to hide. It states ownership and profit share separately, shows
+  opening capital, contributions, drawings, distributions and closing capital,
+  and labels the profit-share figure as computed. Its default range is go-live
+  to today; a later range carries prior capital forward and stops retained
+  profit at its end date. Print CSS drops panels to a compact one-page layout.
+- `tests/accounting-books.test.ts` covers period fallback, statement range
+  clamping, statement arithmetic and movement separation, retained profit at a
+  statement end date, and unknown-cost coverage by delivery event.
+- Verified with `pnpm lint`, `pnpm typecheck`, the full `pnpm test` run and
+  `pnpm build`. The layout uses the existing card tables and responsive grids;
+  a browser check at 360 px remains part of ticket 08's final pass.
