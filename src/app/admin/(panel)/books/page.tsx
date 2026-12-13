@@ -7,6 +7,7 @@ import { capitalHolders, moneyAccounts } from "@/db/schema";
 import { requireAdmin } from "@/lib/admin/session";
 import { EmptyState, PageHeader, Panel, Tag } from "@/components/admin/ui";
 import { BooksSetup, GoLiveDateForm } from "@/components/admin/books-setup";
+import { ReconcileOrders } from "@/components/admin/books-reconcile";
 import { isAccountingEnabled } from "@/lib/accounting/availability";
 import {
   getAccountBalances,
@@ -20,6 +21,7 @@ import {
 import { ACCOUNT_KIND_LABELS, KIND_LABELS, signedAmount } from "@/lib/accounting/kinds";
 import { parsePeriodParams } from "@/lib/accounting/period";
 import { getGoLiveDate } from "@/lib/accounting/settings";
+import { getUnreconciledSummary } from "@/lib/accounting/orders";
 import { ADMIN_TIME_ZONE, formatDate } from "@/lib/admin/format";
 import { formatMoney } from "@/lib/money";
 
@@ -88,15 +90,18 @@ export default async function BooksPage({
 
   const params = await searchParams;
   const period = parsePeriodParams(params.from, params.to);
-  const [totals, balances, stock, retainedProfit, holderShares, recent, unknownCost] = await Promise.all([
-    getPeriodTotals(period),
-    getAccountBalances(period),
-    getStockAtCost(),
-    getRetainedProfit(),
-    listHolderShares(),
-    listEntries({ period, limit: 25 }),
-    getUnknownCostCoverage(period),
-  ]);
+  const today = new Date().toLocaleDateString("en-CA", { timeZone: ADMIN_TIME_ZONE });
+  const [totals, balances, stock, retainedProfit, holderShares, recent, unknownCost, unreconciled] =
+    await Promise.all([
+      getPeriodTotals(period),
+      getAccountBalances(period),
+      getStockAtCost(),
+      getRetainedProfit(),
+      listHolderShares(),
+      listEntries({ period, limit: 25 }),
+      getUnknownCostCoverage(period),
+      getUnreconciledSummary(),
+    ]);
   const goLiveLabel = day(goLive);
   const totalCash = balances.reduce((total, account) => total + account.balance, 0);
   const periodCashMovement = balances.reduce((total, account) => total + (account.periodMovement ?? 0), 0);
@@ -142,6 +147,10 @@ export default async function BooksPage({
           {period.from === period.to ? day(period.from) : `${day(period.from)} – ${day(period.to)}`}
         </span>
       </form>
+
+      {unreconciled.orders ? (
+        <ReconcileOrders orders={unreconciled.orders} total={unreconciled.total} from={goLive} to={today} />
+      ) : null}
 
       <div className="admin-kpis">
         <div className="admin-kpi static" data-tone={totals.tradingProfit < 0 ? "bad" : undefined}>

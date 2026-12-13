@@ -1,8 +1,9 @@
-import { and, eq, inArray, isNull } from "drizzle-orm";
-import type { DbTransaction } from "@/db";
+import { and, eq, inArray, isNull, sql } from "drizzle-orm";
+import { db, type DbExecutor, type DbTransaction } from "@/db";
 import {
   ledgerEntries,
   moneyAccounts,
+  orderEvents,
   orderItems,
   orders,
   productVariants,
@@ -11,6 +12,8 @@ import { ADMIN_TIME_ZONE } from "@/lib/admin/format";
 import { assertAccountingEnabled } from "./availability";
 import { postEntryInTransaction } from "./ledger";
 import { getGoLiveDate } from "./settings";
+
+const DHAKA = sql.raw(`'${ADMIN_TIME_ZONE}'`);
 
 type OrderRow = typeof orders.$inferSelect;
 type AccountKind = (typeof moneyAccounts.$inferSelect)["kind"];
@@ -66,8 +69,8 @@ async function accountFor(tx: DbTransaction, method: OrderRow["paymentMethod"]) 
   return account;
 }
 
-async function frozenCost(tx: DbTransaction, orderId: string): Promise<number> {
-  const items = await tx
+async function frozenCost(executor: DbExecutor, orderId: string): Promise<number> {
+  const items = await executor
     .select({
       costPrice: orderItems.costPrice,
       quantity: orderItems.quantity,
@@ -81,12 +84,29 @@ async function frozenCost(tx: DbTransaction, orderId: string): Promise<number> {
 }
 
 /** True once a live (not reversed, not voided) row of this kind exists for the order. */
-async function hasLiveEntry(
-  tx: DbTransaction,
+async function liveKinds(
+  executor: DbExecutor,
   orderId: string,
-  kind: "sale_collection" | "sale_return" | "cogs_return",
+): Promise<Set<(typeof ledgerEntries.$inferSelect)["kind"]>> {
+  const rows = await executor
+    .select({ kind: ledgerEntries.kind })
+    .from(ledgerEntries)
+    .where(
+      and(
+        eq(ledgerEntries.orderId, orderId),
+        isNull(ledgerEntries.reversesId),
+        isNull(ledgerEntries.voidedAt),
+      ),
+    );
+  return new Set(rows.map((row) => row.kind));
+}
+
+async function hasLiveEntry(
+  executor: DbExecutor,
+  orderId: string,
+  kind: (typeof ledgerEntries.$inferSelect)["kind"],
 ) {
-  const [row] = await tx
+  const [row] = await executor
     .select({ id: ledgerEntries.id })
     .from(ledgerEntries)
     .where(
@@ -101,25 +121,35 @@ async function hasLiveEntry(
   return Boolean(row);
 }
 
+export type DeliveryPosting = { collections: number; cogs: number };
+export type ReturnPosting = { saleReturns: number; cogsReturns: number };
+
 /**
  * On delivery the cash is collected and the frozen cost is recognised. Both
  * rows carry the order and are written in the same transaction as the status
- * change. Unknown-cost lines contribute nothing to COGS; the report marks the
- * order as unknown margin instead of pretending the cost was zero.
+ * change. Each kind is checked independently so a partially posted order can be
+ * completed without duplicating the row that already exists. Unknown-cost lines
+ * contribute nothing to COGS; the report marks the order as unknown margin
+ * instead of pretending the cost was zero.
  */
 export async function postOrderDelivered(
   tx: DbTransaction,
   order: OrderRow,
   actor: string,
   occurredAt: Date,
-): Promise<void> {
+): Promise<DeliveryPosting> {
   assertAccountingEnabled();
-  if (!(await getGoLiveDate(tx))) return;
-  if (await hasLiveEntry(tx, order.id, "sale_collection")) return;
+  if (!(await getGoLiveDate(tx))) return { collections: 0, cogs: 0 };
+
+  const live = await liveKinds(tx, order.id);
+  const needsCollection = order.total > 0 && !live.has("sale_collection");
+  const cost = await frozenCost(tx, order.id);
+  const needsCogs = cost > 0 && !live.has("cogs");
+  if (!needsCollection && !needsCogs) return { collections: 0, cogs: 0 };
 
   const account = await accountFor(tx, order.paymentMethod);
   const date = entryDate(occurredAt);
-  if (order.total > 0) {
+  if (needsCollection) {
     await postEntryInTransaction(tx, {
       occurredAt: date,
       kind: "sale_collection",
@@ -131,8 +161,7 @@ export async function postOrderDelivered(
       actor,
     });
   }
-  const cost = await frozenCost(tx, order.id);
-  if (cost > 0) {
+  if (needsCogs) {
     await postEntryInTransaction(tx, {
       occurredAt: date,
       kind: "cogs",
@@ -144,6 +173,7 @@ export async function postOrderDelivered(
       actor,
     });
   }
+  return { collections: needsCollection ? 1 : 0, cogs: needsCogs ? 1 : 0 };
 }
 
 /**
@@ -156,7 +186,7 @@ export async function postOrderReturned(
   order: OrderRow,
   actor: string,
   occurredAt: Date,
-): Promise<void> {
+): Promise<ReturnPosting> {
   assertAccountingEnabled();
   const originals = await tx
     .select({
@@ -176,9 +206,11 @@ export async function postOrderReturned(
     );
   const sale = originals.find((entry) => entry.kind === "sale_collection");
   const cost = originals.find((entry) => entry.kind === "cogs");
-  if (!sale && !cost) return;
+  if (!sale && !cost) return { saleReturns: 0, cogsReturns: 0 };
 
   const date = entryDate(occurredAt);
+  let saleReturns = 0;
+  let cogsReturns = 0;
   if (sale && !(await hasLiveEntry(tx, order.id, "sale_return"))) {
     await postEntryInTransaction(tx, {
       occurredAt: date,
@@ -190,6 +222,7 @@ export async function postOrderReturned(
       note: `Return of ${order.orderNumber}`,
       actor,
     });
+    saleReturns += 1;
   }
   if (cost && !(await hasLiveEntry(tx, order.id, "cogs_return"))) {
     await postEntryInTransaction(tx, {
@@ -202,5 +235,157 @@ export async function postOrderReturned(
       note: `Return of ${order.orderNumber}`,
       actor,
     });
+    cogsReturns += 1;
   }
+  return { saleReturns, cogsReturns };
+}
+
+type MissingOrderRows = {
+  sale: boolean;
+  cogs: boolean;
+  saleReturn: boolean;
+  cogsReturn: boolean;
+};
+
+export type UnreconciledOrder = {
+  order: OrderRow;
+  deliveredAt: string;
+  returnedAt: string | null;
+  missing: MissingOrderRows;
+};
+
+export type ReconcileResult = {
+  /** Orders that had at least one missing row and were repaired. */
+  orders: number;
+  collections: number;
+  cogs: number;
+  /** Orders where a return row was posted. */
+  returns: number;
+};
+
+async function planOrder(
+  executor: DbExecutor,
+  order: OrderRow,
+  deliveredAt: string,
+  returnedAt: string | null,
+): Promise<UnreconciledOrder | null> {
+  const [live, cost] = await Promise.all([liveKinds(executor, order.id), frozenCost(executor, order.id)]);
+  const returned = returnedAt !== null || order.status === "returned";
+  const missing: MissingOrderRows = {
+    sale: order.total > 0 && !live.has("sale_collection"),
+    cogs: cost > 0 && !live.has("cogs"),
+    saleReturn: returned && order.total > 0 && !live.has("sale_return"),
+    cogsReturn: returned && cost > 0 && !live.has("cogs_return"),
+  };
+  if (!missing.sale && !missing.cogs && !missing.saleReturn && !missing.cogsReturn) return null;
+  return { order, deliveredAt, returnedAt, missing };
+}
+
+/**
+ * Delivered orders whose ledger rows never arrived, usually because they were
+ * delivered before the books started or while accounting was off. Only the
+ * explicit reconciliation action may repair them; starting the books never
+ * backfills silently.
+ */
+export async function getUnreconciledOrders(executor: DbExecutor = db): Promise<UnreconciledOrder[]> {
+  assertAccountingEnabled();
+  const goLive = await getGoLiveDate(executor);
+  if (!goLive) return [];
+
+  const delivered = await executor
+    .select({
+      order: orders,
+      deliveredAt: sql<string>`(${orderEvents.createdAt} at time zone ${DHAKA})::date`,
+    })
+    .from(orderEvents)
+    .innerJoin(orders, eq(orders.id, orderEvents.orderId))
+    .where(
+      and(
+        eq(orderEvents.type, "status_change"),
+        eq(orderEvents.toStatus, "delivered"),
+        sql`(${orderEvents.createdAt} at time zone ${DHAKA})::date >= ${goLive}`,
+      ),
+    )
+    .orderBy(orderEvents.createdAt);
+
+  const plans: UnreconciledOrder[] = [];
+  const seen = new Set<string>();
+  for (const row of delivered) {
+    if (seen.has(row.order.id)) continue;
+    seen.add(row.order.id);
+    const [returned] = await executor
+      .select({ at: sql<string>`(${orderEvents.createdAt} at time zone ${DHAKA})::date` })
+      .from(orderEvents)
+      .where(
+        and(
+          eq(orderEvents.orderId, row.order.id),
+          eq(orderEvents.type, "status_change"),
+          eq(orderEvents.toStatus, "returned"),
+          sql`(${orderEvents.createdAt} at time zone ${DHAKA})::date >= ${row.deliveredAt}`,
+        ),
+      )
+      .orderBy(orderEvents.createdAt)
+      .limit(1);
+    const returnedAt =
+      returned?.at ?? (row.order.status === "returned" ? entryDate(row.order.updatedAt) : null);
+    const plan = await planOrder(executor, row.order, row.deliveredAt, returnedAt);
+    if (plan) plans.push(plan);
+  }
+  return plans;
+}
+
+/** What the books page warns about: orders and sale value absent from the ledger. */
+export async function getUnreconciledSummary(): Promise<{ orders: number; total: number }> {
+  const rows = await getUnreconciledOrders();
+  return {
+    orders: rows.length,
+    total: rows.reduce((sum, row) => sum + (row.missing.sale ? row.order.total : 0), 0),
+  };
+}
+
+/**
+ * Repair every unposted delivery in one transaction. Orders are locked and
+ * re-planned before writing, so two presses cannot double-post. Rows keep their
+ * original event dates and a missing frozen cost stays unknown.
+ */
+export async function reconcileOrderBooksInTransaction(
+  tx: DbTransaction,
+  actor: string,
+): Promise<ReconcileResult> {
+  assertAccountingEnabled();
+  const candidates = await getUnreconciledOrders(tx);
+  const result: ReconcileResult = { orders: 0, collections: 0, cogs: 0, returns: 0 };
+
+  for (const candidate of candidates) {
+    const [locked] = await tx
+      .select()
+      .from(orders)
+      .where(eq(orders.id, candidate.order.id))
+      .for("update");
+    if (!locked) continue;
+    const plan = await planOrder(tx, locked, candidate.deliveredAt, candidate.returnedAt);
+    if (!plan) continue;
+
+    const delivery = await postOrderDelivered(
+      tx,
+      locked,
+      actor,
+      new Date(`${plan.deliveredAt}T12:00:00Z`),
+    );
+    let returnRows = 0;
+    if (plan.returnedAt) {
+      const returned = await postOrderReturned(
+        tx,
+        locked,
+        actor,
+        new Date(`${plan.returnedAt}T12:00:00Z`),
+      );
+      returnRows = returned.saleReturns + returned.cogsReturns;
+    }
+    result.orders += 1;
+    result.collections += delivery.collections;
+    result.cogs += delivery.cogs;
+    if (returnRows > 0) result.returns += 1;
+  }
+  return result;
 }

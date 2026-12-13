@@ -18,6 +18,7 @@ import {
   getEntry,
 } from "./ledger";
 import { getGoLiveDate } from "./settings";
+import { getUnreconciledSummary, reconcileOrderBooksInTransaction } from "./orders";
 import {
   distributionInputSchema,
   expenseCategoryInputSchema,
@@ -48,7 +49,7 @@ function failure(error: unknown): ActionResult {
   return {
     ok: false,
     message:
-      /^(Entries cannot|Money account|Add a money account|Holder|Expense category|Order not found|A \w+ entry cannot|Ledger entry|This entry|A reversal|The active holders|At least one holder|Active holders|Ownership|Every paid holder|Every existing holder|Some holders|Each money account|Each holder|The distribution|Each distribution|A distribution|The ledger already has entries|The books have already started|The books have not started|The go-live date cannot move)/.test(
+      /^(Entries cannot|Money account|No active|Add a money account|Holder|Expense category|Order not found|A \w+ entry cannot|Ledger entry|This entry|A reversal|The active holders|At least one holder|Active holders|Ownership|Every paid holder|Every existing holder|Some holders|Each money account|Each holder|The distribution|Each distribution|A distribution|The ledger already has entries|The books have already started|The books have not started|The go-live date cannot move)/.test(
         message,
       )
         ? message
@@ -394,6 +395,32 @@ export async function changeGoLiveDate(date: unknown): Promise<ActionResult> {
     const next = await moveGoLiveDateEntry(parsed.data);
     refreshBooks();
     return { ok: true, message: `Books now begin on ${next}.`, id: next };
+  } catch (error) {
+    return failure(error);
+  }
+}
+
+/**
+ * Explicit repair for deliveries that happened while the books were not
+ * recording: an order exists but its sale, cost or return rows do not. Nothing
+ * is posted automatically, and a second press finds nothing to do.
+ */
+export async function reconcileOrderBooks(): Promise<ActionResult> {
+  const user = await requireAdmin();
+  if (!isAccountingEnabled()) return disabled;
+  if (!(await getGoLiveDate())) return notStarted;
+  try {
+    const before = await getUnreconciledSummary();
+    if (!before.orders)
+      return { ok: true, message: "Every delivered order after go-live is already in the books." };
+    const result = await db.transaction((tx) => reconcileOrderBooksInTransaction(tx, user.id));
+    refreshBooks();
+    revalidatePath("/admin/expenses");
+    revalidatePath("/admin/holders", "layout");
+    return {
+      ok: true,
+      message: `Reconciled ${result.orders} ${result.orders === 1 ? "order" : "orders"}. Their sales, costs and returns now appear on the dates they happened.`,
+    };
   } catch (error) {
     return failure(error);
   }
