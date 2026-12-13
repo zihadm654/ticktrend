@@ -2,9 +2,10 @@
 
 Open-source watch store template: a storefront plus admin panel for phone-confirmed orders in Bangladesh-style markets, deployable entirely on free tiers.
 
-- `docs/SPEC.md` is the contract: data model (§4) and the ST-*, AD-* and PF-* tasks with acceptance criteria.
+- `docs/SPEC.md` is the contract: data model (§4) and the ST-*, AD-*, AC-* and PF-* tasks with acceptance criteria.
 - `CONTRIBUTING.md` has the commands, directory map and recipes. Follow the matching recipe when you rebrand, build admin UI, add a filter, homepage section, notification adapter or feature flag, change the schema, or touch coupons, reviews or the wishlist.
 - `store.config.ts` holds store branding and behaviour, `.env.example` every env var, `docs/deploy/` the hosting guides, and `docs/DESIGN_SYSTEM.md` the UI rules.
+- `src/lib/accounting/` owns the books: every figure is a sum over `ledger_entries`, written only through `postEntry` or `postEntryInTransaction`. Order hooks run inside the status-change transaction and only when `isAccountingEnabled()` is true.
 - Mutations are Server Actions; `src/app/api/` is only auth, uploads, search and the demo-cleanup cron. Import `db` from `src/db/index.ts`, take validated settings from `src/lib/env.ts` (server only), and leave `src/components/ui/` (generated shadcn) as it is.
 - For schema changes use `pnpm db:generate` then `pnpm db:migrate`: `pnpm db:push` reports phantom diffs on an existing PGlite database.
 
@@ -24,6 +25,7 @@ Open-source watch store template: a storefront plus admin panel for phone-confir
 12. Logs carry no customer names, phones, addresses or request payloads; `logging.serverFunctions` stays off.
 13. Storefront bundles stay free of Zod: client code may import `store.config.ts` and `catalog/labels.ts`, and `import()` a schema lazily if a form needs one. Lint requires `z` from `@/lib/zod`.
 14. Every new table goes in `sandboxTables` or `publicOnlyTables` in `schema.ts` (`tests/sandbox.test.ts` enforces it), and code reading auth or rate-limit tables uses `publicDb`. With `DEMO_MODE` off, stores behave exactly as before.
+15. Ledger entries are immutable: never update or delete one. Sales are posted only by the order pipeline; correct a manual mistake by voiding it, which posts a reversal, and treat a return as a new paired event, not a void.
 
 ## Done
 

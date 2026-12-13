@@ -36,6 +36,8 @@ The invariants that reviews check most often:
 - Server Actions and routes validate input with Zod, cap lengths, and
   rate-limit anything public. Admin actions start with `requireAdmin()`.
 - Seed data stays fictional: no real brand names or product photos.
+- Ledger entries are immutable. Correct a mistake by voiding it (which posts a
+  reversal), never by editing or deleting the row.
 
 ## Making a change
 
@@ -144,6 +146,8 @@ src/
     admin/                   actions.ts (every export starts with
                              requireAdmin()), schema.ts (Zod), session.ts
     money.ts phone.ts slug.ts id.ts        pure utilities
+    accounting/              private books: schema inputs, ledger writes and
+                             derived reports, period helpers, order hooks
     orders/transitions.ts    order status state machine (§4.3)
     catalog/params.ts        URL params schema (Zod) + parseCatalogParams
     catalog/labels.ts        display labels; Zod-free, safe for client code

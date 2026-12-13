@@ -4,8 +4,9 @@ Open-source watch e-commerce template: Jomashop-grade storefront + admin panel,
 manual (phone-confirmed) order fulfillment, zero-cost deployment.
 
 > **How to read this document.** §1–3 define scope and structure. §4 is the complete
-> data model. §5 (storefront), §6 (admin), §7 (platform) are the feature specs,
-> broken into numbered tasks (`ST-*`, `AD-*`, `PF-*`) with acceptance criteria.
+> data model. §5 (storefront), §6 (admin), §7 (accounting) and §8 (platform) are
+> the feature specs, broken into numbered tasks (`ST-*`, `AD-*`, `AC-*`, `PF-*`)
+> with acceptance criteria.
 > Build order lives in `docs/IMPLEMENTATION_PLAN.md`, which references these task
 > IDs. UX patterns marked "(J)" were observed on Jomashop — see
 > `docs/research/jomashop-findings.md`.
@@ -80,6 +81,9 @@ design may make these impossible later.
 | `/admin/coupons` | Coupon CRUD (v2) |
 | `/admin/reviews` | Review moderation (v2) |
 | `/admin/pages` | Static page editor |
+| `/admin/books` | Books: trading profit, wallets, stock, retained profit (flag-gated) |
+| `/admin/expenses` | Expense capture and categories (flag-gated) |
+| `/admin/holders`, `/admin/holders/[id]` | Ownership, capital and distributions; printable statement |
 | `/admin/settings` | Read-only view of active config + env diagnostics |
 
 ### 2.3 API routes
@@ -183,13 +187,37 @@ cancelled_reason?, source enum('web') default web`
 
 **order_items** — price-frozen snapshot.
 `id, order_id fk, variant_id fk?, product_name, variant_label, brand_name,
-image_url?, unit_price int, quantity int, line_total int`
-(snapshot columns survive product deletion; fk nullable + `on delete set null`)
+image_url?, unit_price int, quantity int, line_total int,
+cost_price int? (frozen from the variant when the order is confirmed)`
+(snapshot columns survive product deletion; fk nullable + `on delete set null`;
+a null frozen cost is reported as unknown margin, never as zero)
 
 **order_events** — the ticket timeline.
 `id, order_id fk, type enum('status_change','note','call_logged','system'),
 from_status?, to_status?, message?, actor ('system' | admin user id),
 created_at`
+
+**money_accounts** — the wallets movements pass through.
+`id, name, kind enum('cash','bkash','nagad','bank'), is_active bool`
+Balances are derived from ledger rows, never stored.
+
+**capital_holders** — who owns the shop.
+`id, name, ownership_bp int (0–10000), profit_share_bp int (0–10000),
+is_active bool, note?`
+The active holders' ownership shares must total 10000; enforced on write.
+
+**expense_categories** — editable labels for money paid out.
+`id, name (uq), sort_order int, is_active bool`
+
+**ledger_entries** — one immutable money movement or cost recognition.
+`id, occurred_at date, kind enum('opening_balance','opening_capital',
+'sale_collection','sale_return','cogs','cogs_return','inventory_purchase',
+'expense','capital_contribution','drawing','profit_distribution','adjustment'),
+direction enum('in','out'), amount int (>0), affects_cash bool (constrained to
+agree with kind), money_account_id fk, holder_id? fk, order_id? fk,
+expense_category_id? fk, group_id?, reverses_id? fk, voided_at?, note?, actor,
+created_at`
+There is no `updated_at`; a correction is a void plus a reversal, not an edit.
 
 **banners** —
 `id, placement enum('announcement','hero','event_card','promo_strip'),
@@ -524,7 +552,77 @@ approve/reject. Tabs by status. Bulk actions.
 
 ---
 
-## 7. Platform tasks (PF)
+## 7. Accounting tasks (AC)
+
+The private books. Gated by `features.accounting`, absent with the flag off and
+always absent in `DEMO_MODE` (the accounting tables are public-only and a demo
+sandbox must never reach them). Every figure is a sum over immutable
+`ledger_entries`; no balance or total is stored. Amounts are integers in minor
+units and render only through `formatMoney()`. See `docs/adr/0001-money-movement-ledger.md`
+and `docs/adr/0002-stock-purchases-are-inventory.md`.
+
+### AC-01 · Books and the ledger
+`/admin/books`: before go-live, a setup prompt with wallets, holders, go-live date
+and opening balances. After it, a period report (default: this Dhaka month;
+missing/malformed/backwards input falls back rather than erroring) showing
+trading profit, collected, cost of goods, expenses, earned vs collected with the
+gap named, cash per money account with the period movement, stock at cost,
+retained profit, holder shares and recent entries. A permanent go-live marker is
+visible. Wallet balances, retained profit, stock and the marker do not change
+when the period changes.
+
+Order integration runs inside the status-change transaction: confirmation freezes
+the variant's current cost onto every line; delivery posts `sale_collection` into
+the wallet matching the payment method plus a non-cash `cogs`; a return posts
+`sale_return` and `cogs_return`. A missing frozen cost is reported as unknown
+margin and in-stock unknown costs are named; neither is valued at zero.
+**Accept:** every report equals a direct sum of its ledger rows; earned counts
+confirmed-or-later orders by Dhaka order date, matching the dashboard; a delivery
+writes exactly one collection and one COGS row, and a return nets both to zero
+without double-counting stock; an inventory purchase never changes trading
+profit; period changes leave the all-time figures and marker untouched.
+
+### AC-02 · Expenses
+`/admin/expenses`: record a dated expense against one category and one money
+account, with a note and optional receipt reference; list by month, category and
+wallet with a period total that matches the ledger. Categories are editable,
+reorderable and deactivatable; a category in use cannot be deleted, and history
+stays readable. Mistakes are corrected by voiding, which posts a reversal and
+keeps both rows visible.
+**Accept:** creating an expense posts exactly one `expense` row; the displayed
+period total equals the sum of displayed rows; negative, fractional or absurd
+amounts are rejected server-side; every action is admin-guarded and writes are
+refused before go-live; voiding removes the amount from the total and shows the
+reversal.
+
+### AC-03 · Holders and capital
+`/admin/holders`: holders with an ownership share and a separate profit share,
+both integers in basis points. Active ownership must total exactly 10000 on every
+save; a holder is switched off, never deleted. Record contributions, drawings and
+generic adjustments; pay a profit distribution as one event split by profit share
+with largest-remainder rounding so the parts sum exactly to the total.
+**Accept:** invalid ownership totals are refused with the actual total; a
+distribution cannot be saved unless its parts add up; every holder movement names
+a wallet; opening capital is its own non-cash kind; a holder's capital is opening
+capital + contributions − drawings − distributions, and their share of retained
+profit is computed, never posted.
+
+### AC-04 · Printable statements
+`/admin/holders/[id]/statement`, outside the admin shell: the store and holder
+name, ownership and profit share, the date range, opening capital,
+contributions, drawings, distributions, closing capital, retained profit and the
+holder's computed share of it, plus the period's capital movements. The default
+range is go-live to today; a chosen range never claims history before go-live,
+and its opening figure carries earlier capital forward. Printing fits one page
+without a PDF dependency.
+**Accept:** the statement's arithmetic closes (opening + contributions − drawings
+− distributions = closing); a later range carries prior movements into opening
+capital and stops retained profit at its end date; the page has no admin chrome
+when printed; all figures use `formatMoney()`.
+
+---
+
+## 8. Platform tasks (PF)
 
 ### PF-01 · Repo & tooling ✅ (scaffolded)
 Next.js (App Router, TS, Tailwind v4, `src/`), shadcn/ui, Drizzle + PGlite/
@@ -545,7 +643,10 @@ features across all six groups); ~40 watch models with dial/strap options,
 features and generated placeholder images (branded gradient + name SVGs committed
 to `public/seed/`); 4 collections (Men/Women/Automatic/Deals); homepage sections
 + banners mirroring the Jomashop anatomy; static pages; 15 demo orders across all
-statuses with realistic event timelines; 2 coupons.
+statuses with realistic event timelines; 2 coupons; when accounting is enabled,
+a small fictional set of books (wallets from the configured payment methods plus
+a bank, expense categories, two holders, go-live opening balances, a few expenses
+and one distribution), written once and never mixed into a store with real books.
 **A fresh clone must demo like a real store.**
 
 ### PF-05 · Adapters
@@ -584,7 +685,7 @@ no PII in logs beyond what admins need.
 
 ---
 
-## 8. Non-functional requirements
+## 9. Non-functional requirements
 
 | Area | Requirement |
 |---|---|
@@ -597,7 +698,7 @@ no PII in logs beyond what admins need.
 
 ---
 
-## 9. Glossary
+## 10. Glossary
 
 | Term | Meaning |
 |---|---|

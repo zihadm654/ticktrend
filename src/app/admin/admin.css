@@ -4076,7 +4076,11 @@ a.admin-kpi:hover .admin-kpi-arrow {
     margin: 12mm;
   }
   .admin-root {
+    min-height: 0;
     background: #fff;
+  }
+  .admin-shell {
+    min-height: 0;
   }
   .admin-sidebar,
   .admin-topbar,
@@ -4122,7 +4126,9 @@ a.admin-kpi:hover .admin-kpi-arrow {
     font-size: 11px;
   }
   .admin-statement .admin-config > div {
-    padding: 5px 0;
+    grid-template-columns: minmax(120px, 200px) minmax(0, 1fr);
+    gap: 12px;
+    padding: 4px 0;
   }
   .admin-statement .admin-callout {
     padding: 8px 10px;
@@ -4130,6 +4136,37 @@ a.admin-kpi:hover .admin-kpi-arrow {
   }
   .admin-statement .admin-table-card {
     border-color: #ddd;
+  }
+  /* Print is narrower than the card-table breakpoint, but a statement should
+     keep its columns and save the vertical space the card layout spends. */
+  .admin-statement .admin-table-cards thead {
+    display: table-header-group;
+  }
+  .admin-statement .admin-table-cards,
+  .admin-statement .admin-table-cards tbody {
+    display: table;
+    width: 100%;
+  }
+  .admin-statement .admin-table-cards tbody {
+    display: table-row-group;
+  }
+  .admin-statement .admin-table-cards tr {
+    display: table-row;
+    padding: 0;
+    break-inside: avoid;
+  }
+  .admin-statement .admin-table-cards td {
+    display: table-cell;
+    padding: 5px 8px;
+    border: 0;
+    border-bottom: 1px solid #e5e5e5;
+    text-align: left !important;
+  }
+  .admin-statement .admin-table-cards td:first-child {
+    margin-bottom: 0;
+  }
+  .admin-statement .admin-table-cards td[data-label]::before {
+    content: none;
   }
   .admin-statement .admin-table th,
   .admin-statement .admin-table td {

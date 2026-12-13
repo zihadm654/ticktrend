@@ -77,4 +77,9 @@ Landed as `feat(accounting): books report and printable holder statement`.
   statement end date, and unknown-cost coverage by delivery event.
 - Verified with `pnpm lint`, `pnpm typecheck`, the full `pnpm test` run and
   `pnpm build`. The layout uses the existing card tables and responsive grids;
-  a browser check at 360 px remains part of ticket 08's final pass.
+  the 360 px browser check landed in ticket 08's final pass.
+- Ticket 08's print check found that the print viewport is narrower than the
+  card-table breakpoint, so the statement inherited the mobile card layout, and
+  the shell's `100vh` minimum height left a blank second page. Print CSS now
+  restores the two-column detail rows and real table columns and clears that
+  minimum height; the seeded statement prints on one A4 or Letter page.

@@ -40,6 +40,11 @@ _Avoid_: Current cost, latest cost
 
 ### Money
 
+**Books**:
+The shop's private accounting section: the ledger of money movements and the
+reports summed from it. Not the storefront catalog and not a tax return.
+_Avoid_: Accounts, finance, bookkeeping
+
 **Ledger entry**:
 One immutable record of money moving, or of a cost being recognised, at a point
 in time. The books are nothing but a list of these.
@@ -66,6 +71,12 @@ _Avoid_: Cost, spend, outflow
 Money paid to a supplier for watches bought for resale. It moves cash and
 increases stock, but it is not an expense.
 _Avoid_: Stock expense, purchase cost, restock
+
+**Stock at cost**:
+The cost value of units still in stock, reported separately from both cash and
+trading profit because unsold stock is money that has left a wallet without yet
+becoming a cost of goods.
+_Avoid_: Inventory value, stock value, asset
 
 **Adjustment**:
 A ledger entry that corrects the books for something the system cannot derive,
@@ -106,11 +117,21 @@ the holders but has not been paid out.
 _Avoid_: Reserves, equity, balance
 
 **Opening balance**:
-The recorded starting position of a money account or a holder on the day the
-books begin.
+The recorded starting cash in a money account on the day the books begin.
 _Avoid_: Initial value, starting amount
+
+**Opening capital**:
+The holders' claim on the position the books start from. It is recorded without
+moving cash, unlike a later contribution.
+_Avoid_: Opening equity, initial investment
 
 **Go-live date**:
 The first day the books exist. Nothing earlier is reported by the accounting
 section, and no ledger entry may predate it.
 _Avoid_: Start date, cutover
+
+**Statement**:
+A printable page for one holder showing their ownership and profit share,
+capital movements and computed share of retained profit over a date range. It is
+not a payment and needs no login.
+_Avoid_: Invoice, receipt, payout slip

@@ -42,6 +42,7 @@ import {
 } from "@/lib/admin/revenue";
 import { Avatar, EmptyState, PageHeader, Panel, StatusBadge } from "@/components/admin/ui";
 import { RevenuePanel } from "@/components/admin/revenue-chart";
+import { isAccountingEnabled } from "@/lib/accounting/availability";
 import { storeConfig } from "../../../../store.config";
 
 export default async function Dashboard({
@@ -50,6 +51,7 @@ export default async function Dashboard({
   searchParams: Promise<Record<string, string | undefined>>;
 }) {
   const user = await requireAdmin();
+  const accounting = isAccountingEnabled();
   const range = parseRevenueRange((await searchParams).range);
   const lowStock = sql`${productVariants.isActive} = true and ${productVariants.stockQuantity} <= coalesce(${productVariants.lowStockOverride}, ${storeConfig.catalog.lowStockThreshold})`;
   const [queue, events, [stats], [stock], lowRows, statusCounts] = await Promise.all([
@@ -227,22 +229,29 @@ export default async function Dashboard({
           revenue={revenue}
           periodLabel={periodLabel}
           actions={
-            <nav className="admin-mini-tabs" aria-label="Revenue range">
-              <Link
-                href="/admin"
-                scroll={false}
-                aria-current={range === "weekly" ? "page" : undefined}
-              >
-                Weekly
-              </Link>
-              <Link
-                href="/admin?range=monthly"
-                scroll={false}
-                aria-current={range === "monthly" ? "page" : undefined}
-              >
-                Monthly
-              </Link>
-            </nav>
+            <span className="admin-inline">
+              {accounting ? (
+                <Link className="admin-btn sm ghost" href="/admin/books">
+                  Open books <ArrowRight size={14} />
+                </Link>
+              ) : null}
+              <nav className="admin-mini-tabs" aria-label="Revenue range">
+                <Link
+                  href="/admin"
+                  scroll={false}
+                  aria-current={range === "weekly" ? "page" : undefined}
+                >
+                  Weekly
+                </Link>
+                <Link
+                  href="/admin?range=monthly"
+                  scroll={false}
+                  aria-current={range === "monthly" ? "page" : undefined}
+                >
+                  Monthly
+                </Link>
+              </nav>
+            </span>
           }
         />
 

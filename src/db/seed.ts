@@ -2,13 +2,20 @@ import "./load-env";
 import { and, eq, sql } from "drizzle-orm";
 import { hashPassword } from "better-auth/crypto";
 import { db, closeDb, type DbTransaction } from "@/db";
-import { account, banners, brands, collections, coupons, customers, features, homepageSections, orderEvents, orderItems, orders, productFeatures, productImages, products, productVariants, reviews, settings, staticPages, user, type OrderStatus } from "./schema";
+import { account, banners, brands, capitalHolders, collections, coupons, customers, expenseCategories, features, homepageSections, ledgerEntries, moneyAccounts, orderEvents, orderItems, orders, productFeatures, productImages, products, productVariants, reviews, settings, staticPages, user, type OrderStatus } from "./schema";
 import { createId } from "@/lib/id";
 import { env } from "@/lib/env";
 import { formatMoney } from "@/lib/money";
 import { normalizePhone } from "@/lib/phone";
 import { slugify } from "@/lib/slug";
 import { nextOrderNumber } from "@/lib/order-number";
+import { defaultMoneyAccounts } from "@/lib/accounting/accounts";
+import { isAccountingEnabled } from "@/lib/accounting/availability";
+import { OPENING_CAPITAL_GROUP } from "@/lib/accounting/constants";
+import { splitByProfitShare } from "@/lib/accounting/distribution";
+import { postEntryInTransaction } from "@/lib/accounting/ledger";
+import { GO_LIVE_SETTING_KEY } from "@/lib/accounting/settings";
+import { ADMIN_TIME_ZONE } from "@/lib/admin/format";
 import { transitionOrderInTransaction } from "@/lib/orders/transitions";
 import { storeConfig } from "../../store.config";
 import { demoBrands, demoFeatures, demoMoney, demoProducts, demoSeedKey } from "./seed-data";
@@ -218,6 +225,176 @@ async function seedOrders(tx: DbTransaction, now: Date, adminId: string) {
   }
 }
 
+const demoExpenseCategories = ["Rent", "Courier", "Packaging", "Advertising", "Utilities"];
+
+const dhakaDay = (now: Date) => now.toLocaleDateString("en-CA", { timeZone: ADMIN_TIME_ZONE });
+
+function shiftDay(day: string, offset: number) {
+  const date = new Date(`${day}T00:00:00Z`);
+  date.setUTCDate(date.getUTCDate() + offset);
+  return date.toISOString().slice(0, 10);
+}
+
+/** The first day of a month N months before the given calendar day. */
+function firstOfMonth(day: string, monthsBack: number) {
+  const [year, month] = day.split("-").map(Number);
+  return new Date(Date.UTC(year, month - 1 - monthsBack, 1)).toISOString().slice(0, 10);
+}
+
+/**
+ * A small, obviously fictional set of books. Runs once, inside the demo seed's
+ * transaction, and only when no real books exist: a store that already started
+ * its own books must never have fixture money mixed into its ledger.
+ */
+async function seedBooks(tx: DbTransaction, now: Date): Promise<boolean> {
+  if (!isAccountingEnabled() || (await seeded(tx, `${demoSeedKey}_accounting`))) return false;
+
+  const [live] = await tx.select({ key: settings.key }).from(settings).where(eq(settings.key, GO_LIVE_SETTING_KEY));
+  const [[ledgerCount], [holderCount]] = await Promise.all([
+    tx.select({ count: sql<string>`count(*)::int` }).from(ledgerEntries),
+    tx.select({ count: sql<string>`count(*)::int` }).from(capitalHolders),
+  ]);
+  if (live || Number(ledgerCount?.count ?? 0) > 0 || Number(holderCount?.count ?? 0) > 0) return false;
+
+  let accounts = await tx.select().from(moneyAccounts);
+  if (!accounts.length) {
+    await tx.insert(moneyAccounts).values(defaultMoneyAccounts()).onConflictDoNothing();
+    accounts = await tx.select().from(moneyAccounts);
+  }
+  const byKind = new Map<string, (typeof accounts)[number]>();
+  for (const account of accounts) if (!byKind.has(account.kind)) byKind.set(account.kind, account);
+  const anchor = byKind.get("cash") ?? byKind.get("bank") ?? accounts[0];
+  if (!anchor) return false;
+
+  const today = dhakaDay(now);
+  const goLiveDate = firstOfMonth(today, 2);
+  const onOrAfterGoLive = (day: string) => (day < goLiveDate ? goLiveDate : day);
+  const opening = [
+    ["cash", 45_000],
+    ["bkash", 80_000],
+    ["nagad", 15_000],
+    ["bank", 127_000],
+  ].flatMap(([kind, wholeUnits]) => {
+    const account = byKind.get(String(kind));
+    return account ? [{ account, amount: demoMoney(Number(wholeUnits)) }] : [];
+  });
+  const openingTotal = opening.reduce((sum, line) => sum + line.amount, 0);
+
+  const owner = { id: createId(), name: "Demo Owner", ownershipBp: 6_000, profitShareBp: 7_000, note: "Fictional seed holder." };
+  const partner = { id: createId(), name: "Demo Partner", ownershipBp: 4_000, profitShareBp: 3_000, note: "Fictional seed holder." };
+  await tx.insert(capitalHolders).values([owner, partner]);
+  await tx
+    .insert(expenseCategories)
+    .values(demoExpenseCategories.map((name, index) => ({ name, sortOrder: index })))
+    .onConflictDoNothing();
+  const categories = await tx.select().from(expenseCategories);
+  const category = (name: string) => categories.find((row) => row.name === name) ?? categories[0];
+  await tx.insert(settings).values({ key: GO_LIVE_SETTING_KEY, value: goLiveDate });
+
+  const actor = "system";
+  for (const line of opening) {
+    await postEntryInTransaction(tx, {
+      occurredAt: goLiveDate,
+      kind: "opening_balance",
+      direction: "in",
+      amount: line.amount,
+      moneyAccountId: line.account.id,
+      note: "Fictional opening balance",
+      actor,
+    });
+  }
+  const ownerCapital = Math.round((openingTotal * owner.ownershipBp) / 10_000);
+  const partnerCapital = openingTotal - ownerCapital;
+  await postEntryInTransaction(tx, {
+    occurredAt: goLiveDate,
+    kind: "opening_capital",
+    direction: "in",
+    amount: ownerCapital,
+    moneyAccountId: anchor.id,
+    holderId: owner.id,
+    groupId: OPENING_CAPITAL_GROUP,
+    note: "Fictional opening capital",
+    actor,
+  });
+  await postEntryInTransaction(tx, {
+    occurredAt: goLiveDate,
+    kind: "opening_capital",
+    direction: "in",
+    amount: partnerCapital,
+    moneyAccountId: anchor.id,
+    holderId: partner.id,
+    groupId: OPENING_CAPITAL_GROUP,
+    note: "Fictional opening capital",
+    actor,
+  });
+
+  await postEntryInTransaction(tx, {
+    occurredAt: onOrAfterGoLive(shiftDay(today, -35)),
+    kind: "capital_contribution",
+    direction: "in",
+    amount: demoMoney(20_000),
+    moneyAccountId: anchor.id,
+    holderId: owner.id,
+    note: "Fictional contribution by the owner",
+    actor,
+  });
+  await postEntryInTransaction(tx, {
+    occurredAt: onOrAfterGoLive(shiftDay(today, -20)),
+    kind: "drawing",
+    direction: "out",
+    amount: demoMoney(5_000),
+    moneyAccountId: anchor.id,
+    holderId: owner.id,
+    note: "Fictional owner drawing",
+    actor,
+  });
+
+  const expenses = [
+    { name: "Rent", kind: "cash", wholeUnits: 15_000, daysAgo: 28 },
+    { name: "Packaging", kind: "cash", wholeUnits: 2_500, daysAgo: 16 },
+    { name: "Advertising", kind: "bkash", wholeUnits: 6_000, daysAgo: 9 },
+    { name: "Courier", kind: "cash", wholeUnits: 3_200, daysAgo: 3 },
+  ];
+  for (const expense of expenses) {
+    const expenseCategory = category(expense.name);
+    if (!expenseCategory) continue;
+    await postEntryInTransaction(tx, {
+      occurredAt: onOrAfterGoLive(shiftDay(today, -expense.daysAgo)),
+      kind: "expense",
+      direction: "out",
+      amount: demoMoney(expense.wholeUnits),
+      moneyAccountId: (byKind.get(expense.kind) ?? anchor).id,
+      expenseCategoryId: expenseCategory.id,
+      note: `Fictional ${expense.name.toLowerCase()} expense`,
+      actor,
+    });
+  }
+
+  const distributionTotal = demoMoney(10_000);
+  const parts = splitByProfitShare(distributionTotal, [
+    { id: owner.id, name: owner.name, profitShareBp: owner.profitShareBp },
+    { id: partner.id, name: partner.name, profitShareBp: partner.profitShareBp },
+  ]);
+  const groupId = createId();
+  const occurredAt = onOrAfterGoLive(shiftDay(today, -2));
+  for (const part of parts) {
+    await postEntryInTransaction(tx, {
+      occurredAt,
+      kind: "profit_distribution",
+      direction: "out",
+      amount: part.amount,
+      moneyAccountId: anchor.id,
+      holderId: part.holderId,
+      groupId,
+      note: "Fictional profit distribution, split by profit share",
+      actor,
+    });
+  }
+
+  await markSeeded(tx, `${demoSeedKey}_accounting`, now);
+  return true;
+}
+
 async function seedOptionalFeatures(tx: DbTransaction, now: Date) {
   if (storeConfig.features.coupons && !(await seeded(tx, `${demoSeedKey}_coupons`))) {
     await tx.insert(coupons).values([
@@ -310,10 +487,20 @@ async function main() {
       await markSeeded(tx, demoSeedKey, now);
     }
     await seedOptionalFeatures(tx, now);
-    return alreadySeeded;
+    // Outside the demo-catalog marker so stores seeded before the books existed
+    // still get them once. It writes nothing when the store has real books.
+    const booksSeeded = await seedBooks(tx, now);
+    return { alreadySeeded, booksSeeded };
   });
-  console.log(result ? "Demo seed already applied; catalog edits, stock, orders, timelines, and admin credentials preserved." : "Seeded 10 fictional watch houses, 48 features, 40 models, 80 options, 80 images, 4 collections, 7 banners, 9 homepage sections, 4 pages, 10 customers, and 15 orders.");
+  console.log(result.alreadySeeded ? "Demo seed already applied; catalog edits, stock, orders, timelines, and admin credentials preserved." : "Seeded 10 fictional watch houses, 48 features, 40 models, 80 options, 80 images, 4 collections, 7 banners, 9 homepage sections, 4 pages, 10 customers, and 15 orders.");
   console.log(`Optional fixtures: coupons ${storeConfig.features.coupons ? "enabled (3)" : "disabled"}; reviews ${storeConfig.features.reviews ? "enabled" : "disabled"}. Admin account checked without resetting existing credentials.`);
+  console.log(
+    result.booksSeeded
+      ? "Seeded fictional books: wallets, expense categories, two holders, go-live opening balances, expenses and one distribution."
+      : isAccountingEnabled()
+        ? "Accounting left untouched: books already seeded or a real ledger exists."
+        : "Accounting skipped: the feature is off or demo mode is on.",
+  );
 }
 
 main().catch((error) => { console.error("Seed failed:", error); process.exitCode = 1; }).finally(closeDb);

@@ -83,3 +83,11 @@ margin look better. `getUnknownCostCoverage` reads delivered order events in the
 period and counts the null-cost lines, which catches a fully unknown order that
 posts no COGS row at all. The books page warns with the affected order and unit
 counts, and the stock panel names in-stock units that have no cost price.
+
+## 2026-12-13 — A printed statement keeps its columns
+
+The print viewport is narrower than the card-table breakpoint, so a statement
+would inherit the mobile card layout and waste a page. Print CSS restores the
+two-column detail rows and a real table, and clears the shell's `100vh` minimum
+height so no blank page trails the statement. The seeded statement now prints on
+one A4 or Letter page.

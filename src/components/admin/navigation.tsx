@@ -4,6 +4,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
   ArrowUpRight,
+  BookOpen,
   FileText,
   Layers,
   LayoutGrid,
@@ -12,6 +13,7 @@ import {
   Menu,
   MessageSquareText,
   Package,
+  ReceiptText,
   Search,
   Settings,
   ShoppingBag,
@@ -61,12 +63,21 @@ const groups: { label: string; links: NavLink[] }[] = [
   },
   { label: "General", links: [["settings", "Settings", Settings]] },
 ];
+const moneyGroup = {
+  label: "Money",
+  links: [
+    ["books", "Books", BookOpen],
+    ["expenses", "Expenses", ReceiptText],
+    ["holders", "Holders", Users],
+  ] satisfies NavLink[],
+};
 
 export function AdminShell({
   storeName,
   pending,
   pendingReviews = 0,
   user,
+  accounting = false,
   banner,
   children,
 }: {
@@ -74,6 +85,8 @@ export function AdminShell({
   pending: number;
   pendingReviews?: number;
   user: { name: string; email: string; role?: string };
+  /** Live books, never the public demo's sandboxed admin. */
+  accounting?: boolean;
   /** Public demo status bar (DEMO_MODE only). */
   banner?: ReactNode;
   children: ReactNode;
@@ -119,6 +132,10 @@ export function AdminShell({
   }, [path]);
   const isCurrent = (route: string) =>
     route ? path === `/admin/${route}` || path.startsWith(`/admin/${route}/`) : path === "/admin";
+  // Money sits before General, and disappears entirely with the flag off or in demo mode.
+  const navGroups = accounting
+    ? [...groups.slice(0, -1), moneyGroup, groups[groups.length - 1]]
+    : groups;
   return (
     <div className="admin-shell" data-drawer={open ? "open" : undefined}>
       <a className="admin-skip" href="#main">
@@ -140,7 +157,7 @@ export function AdminShell({
           </button>
         </div>
         <nav className="admin-nav">
-          {groups.filter((group) => group.links.length).map((group) => (
+          {navGroups.filter((group) => group.links.length).map((group) => (
             <div key={group.label} className="admin-nav-group">
               <p>{group.label}</p>
               {group.links.map(([route, title, Icon]) => (
