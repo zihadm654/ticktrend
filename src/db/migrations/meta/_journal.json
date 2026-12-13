@@ -29,6 +29,13 @@
       "when": 1796986130914,
       "tag": "0003_safe_shiva",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1797164430797,
+      "tag": "0004_clever_solo",
+      "breakpoints": true
     }
   ]
 }

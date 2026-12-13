@@ -3,6 +3,7 @@ import { db, type DbExecutor, type DbTransaction } from "@/db";
 import {
   capitalHolders,
   expenseCategories,
+  holderProfitShares,
   ledgerEntries,
   moneyAccounts,
   orderEvents,
@@ -40,6 +41,7 @@ import {
   type OpeningSetupInput,
 } from "./schema";
 import { getGoLiveDate, GO_LIVE_SETTING_KEY } from "./settings";
+import { ensureInitialShares, getShareAsOf } from "./shares";
 
 /**
  * The one module every figure in the accounting section flows through. Nothing
@@ -303,6 +305,7 @@ export async function startBooks(
 
   return db.transaction(async (tx) => {
     await tx.insert(settings).values({ key: GO_LIVE_SETTING_KEY, value: goLiveDate });
+    await ensureInitialShares(tx, goLiveDate);
     const entries = rows.length
       ? await tx.insert(ledgerEntries).values(rows).returning()
       : [];
@@ -332,7 +335,14 @@ export async function moveGoLiveDate(dateInput: unknown): Promise<string> {
     throw new Error(
       `The go-live date cannot move: ${count} ledger ${count === 1 ? "entry" : "entries"} already exist, and moving it would leave history before the books began. History is never rewritten.`,
     );
-  await db.update(settings).set({ value: goLiveDate }).where(eq(settings.key, GO_LIVE_SETTING_KEY));
+  await db.transaction(async (tx) => {
+    await tx.update(settings).set({ value: goLiveDate }).where(eq(settings.key, GO_LIVE_SETTING_KEY));
+    // The books are still empty, so the initial share entries move with them.
+    await tx
+      .update(holderProfitShares)
+      .set({ effectiveFrom: goLiveDate })
+      .where(eq(holderProfitShares.effectiveFrom, current.data));
+  });
   return goLiveDate;
 }
 
@@ -745,6 +755,10 @@ export type HolderStatement = {
   closingCapital: number;
   /** The shop's retained profit up to the statement's end. */
   retainedProfit: number;
+  /** The share in force at the statement's end, not necessarily today's share. */
+  profitShareBp: number;
+  /** When that share took effect; null when no dated history applied. */
+  profitShareEffectiveFrom: string | null;
   /** Their share of that retained profit; computed, never a payment. */
   profitShareOfRetained: number;
   movements: LedgerEntryView[];
@@ -761,6 +775,7 @@ export async function getHolderStatement(holderId: string, periodInput: unknown)
   const period = ledgerPeriodSchema.parse(periodInput);
   const [holder] = await db.select().from(capitalHolders).where(eq(capitalHolders.id, id)).limit(1);
   if (!holder) return null;
+  const share = await getShareAsOf(db, holder, period.to);
 
   const signedKind = (kind: "capital_contribution" | "drawing" | "profit_distribution") =>
     sql<string>`coalesce(sum(case when ${ledgerEntries.kind} = ${kind} then (case when ${ledgerEntries.direction} = 'in' then ${ledgerEntries.amount} else -${ledgerEntries.amount} end) else 0 end), 0)::bigint`;
@@ -802,7 +817,9 @@ export async function getHolderStatement(holderId: string, periodInput: unknown)
     distributions,
     closingCapital,
     retainedProfit,
-    profitShareOfRetained: profitShareOf(retainedProfit, holder.profitShareBp),
+    profitShareBp: share.profitShareBp,
+    profitShareEffectiveFrom: share.effectiveFrom,
+    profitShareOfRetained: profitShareOf(retainedProfit, share.profitShareBp),
     movements: movements.entries,
   };
 }

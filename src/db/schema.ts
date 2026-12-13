@@ -226,6 +226,20 @@ export const capitalHolders = pgTable("capital_holders", {
   check("capital_holders_ownership_bp_check", sql`${t.ownershipBp} BETWEEN 0 AND 10000`),
   check("capital_holders_profit_share_bp_check", sql`${t.profitShareBp} BETWEEN 0 AND 10000`),
 ]);
+/**
+ * The profit share that applied from a date. The holder row keeps today's
+ * share; this history keeps an old statement stable after a later change.
+ */
+export const holderProfitShares = pgTable("holder_profit_shares", {
+  id: id(),
+  holderId: text("holder_id").notNull().references(() => capitalHolders.id, { onDelete: "cascade" }),
+  profitShareBp: integer("profit_share_bp").notNull(),
+  effectiveFrom: date("effective_from").notNull(),
+  ...timestamps(),
+}, (t) => [
+  uniqueIndex("holder_profit_shares_holder_date_idx").on(t.holderId, t.effectiveFrom),
+  check("holder_profit_shares_profit_share_bp_check", sql`${t.profitShareBp} BETWEEN 0 AND 10000`),
+]);
 export const expenseCategories = pgTable("expense_categories", {
   id: id(), name: text("name").notNull().unique(), sortOrder: integer("sort_order").notNull().default(0),
   isActive: boolean("is_active").notNull().default(true), ...timestamps(),
@@ -313,7 +327,7 @@ export const sandboxTables = [
 ] as const;
 export const publicOnlyTables = [
   user, session, account, verification, rateLimits, demoSandboxes,
-  moneyAccounts, capitalHolders, expenseCategories, ledgerEntries,
+  moneyAccounts, capitalHolders, holderProfitShares, expenseCategories, ledgerEntries,
 ] as const;
 /** Sequences a sandbox gets its own copy of. */
 export const sandboxSequences = [orderNumberSequence] as const;

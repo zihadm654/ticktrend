@@ -18,6 +18,7 @@ import {
   getEntry,
 } from "./ledger";
 import { getGoLiveDate } from "./settings";
+import { recordProfitShare, shareEffectiveDate, todayInDhaka } from "./shares";
 import { getUnreconciledSummary, reconcileOrderBooksInTransaction } from "./orders";
 import {
   distributionInputSchema,
@@ -231,7 +232,9 @@ export async function saveHolders(rows: unknown): Promise<ActionResult> {
   if (new Set(providedIds).size !== providedIds.length) return invalidRequest;
   try {
     await db.transaction(async (tx) => {
-      const existing = await tx.select({ id: capitalHolders.id }).from(capitalHolders);
+      const existing = await tx
+        .select({ id: capitalHolders.id, profitShareBp: capitalHolders.profitShareBp })
+        .from(capitalHolders);
       const existingIds = new Set(existing.map((holder) => holder.id));
       if (providedIds.some((id) => !existingIds.has(id)))
         throw new Error("Some holders no longer exist. Reload the page.");
@@ -240,6 +243,10 @@ export async function saveHolders(rows: unknown): Promise<ActionResult> {
 
       const problem = ownershipProblem(parsed.data);
       if (problem) throw new Error(problem);
+
+      const today = todayInDhaka();
+      const effectiveFrom = shareEffectiveDate(await getGoLiveDate(tx), today);
+      const shareBefore = new Map(existing.map((holder) => [holder.id, holder.profitShareBp]));
 
       for (const row of parsed.data) {
         if (row.id) {
@@ -253,14 +260,20 @@ export async function saveHolders(rows: unknown): Promise<ActionResult> {
               isActive: row.isActive,
             })
             .where(eq(capitalHolders.id, row.id));
+          if (shareBefore.get(row.id) !== row.profitShareBp)
+            await recordProfitShare(tx, row.id, row.profitShareBp, effectiveFrom);
         } else {
-          await tx.insert(capitalHolders).values({
-            name: row.name,
-            ownershipBp: row.ownershipBp,
-            profitShareBp: row.profitShareBp,
-            note: row.note ?? null,
-            isActive: row.isActive,
-          });
+          const [created] = await tx
+            .insert(capitalHolders)
+            .values({
+              name: row.name,
+              ownershipBp: row.ownershipBp,
+              profitShareBp: row.profitShareBp,
+              note: row.note ?? null,
+              isActive: row.isActive,
+            })
+            .returning({ id: capitalHolders.id });
+          await recordProfitShare(tx, created.id, row.profitShareBp, effectiveFrom);
         }
       }
     });

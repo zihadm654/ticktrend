@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { eq, isNull, sql } from "drizzle-orm";
 import { migrate } from "drizzle-orm/postgres-js/migrator";
-import { capitalHolders, ledgerEntries, moneyAccounts, settings } from "../src/db/schema";
+import { capitalHolders, holderProfitShares, ledgerEntries, moneyAccounts, settings } from "../src/db/schema";
 import { OPENING_CAPITAL_GROUP } from "../src/lib/accounting/constants";
 
 let database: typeof import("../src/db");
@@ -42,6 +42,7 @@ before(async () => {
 beforeEach(async () => {
   await database.db.delete(ledgerEntries).where(sql`${ledgerEntries.reversesId} is not null`);
   await database.db.delete(ledgerEntries).where(isNull(ledgerEntries.reversesId));
+  await database.db.delete(holderProfitShares);
   await database.db.delete(settings);
 });
 
@@ -89,6 +90,16 @@ test("starting the books writes the date and both sides of the opening position"
   assert.ok(capitalRows.every((entry) => entry.affectsCash === false));
   assert.ok(capitalRows.every((entry) => entry.groupId === OPENING_CAPITAL_GROUP));
   assert.equal((await ledger.getPeriodTotals({ from: GO_LIVE, to: GO_LIVE })).tradingProfit, 0);
+  const shares = await database.db.select().from(holderProfitShares);
+  assert.equal(shares.length, 2, "every holder gets a defined starting share");
+  assert.ok(shares.every((share) => share.effectiveFrom === GO_LIVE));
+  assert.deepEqual(
+    shares.map((share) => [share.holderId, share.profitShareBp]).sort(),
+    [
+      [OWNER, 6_000],
+      [PARTNER, 4_000],
+    ].sort(),
+  );
 });
 
 test("the setup cannot be saved twice, so opening balances are never duplicated", async () => {
@@ -126,6 +137,9 @@ test("the go-live date can move only while the ledger is still empty", async () 
   assert.equal((await database.db.select().from(ledgerEntries)).length, 0);
   assert.equal(await ledger.moveGoLiveDate("2026-06-03"), "2026-06-03");
   assert.equal(await settingsModule.getGoLiveDate(), "2026-06-03");
+  const shares = await database.db.select().from(holderProfitShares);
+  assert.equal(shares.length, 2);
+  assert.ok(shares.every((share) => share.effectiveFrom === "2026-06-03"), "initial shares move with the empty books");
 
   await ledger.postEntry({
     occurredAt: "2026-06-03",

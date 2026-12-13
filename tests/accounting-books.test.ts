@@ -8,6 +8,7 @@ import { migrate } from "drizzle-orm/postgres-js/migrator";
 import {
   capitalHolders,
   customers,
+  holderProfitShares,
   ledgerEntries,
   moneyAccounts,
   orderEvents,
@@ -20,6 +21,7 @@ let database: typeof import("../src/db");
 let ledger: typeof import("../src/lib/accounting/ledger");
 let periods: typeof import("../src/lib/accounting/period");
 let settingsModule: typeof import("../src/lib/accounting/settings");
+let shares: typeof import("../src/lib/accounting/shares");
 const project = process.cwd();
 let temporary: string;
 
@@ -38,6 +40,7 @@ before(async () => {
   ledger = await import("../src/lib/accounting/ledger");
   periods = await import("../src/lib/accounting/period");
   settingsModule = await import("../src/lib/accounting/settings");
+  shares = await import("../src/lib/accounting/shares");
   await migrate(database.db, { migrationsFolder: join(project, "src/db/migrations") });
 
   await database.db.insert(moneyAccounts).values({ id: CASH, name: "Counter cash", kind: "cash" });
@@ -50,6 +53,7 @@ before(async () => {
 beforeEach(async () => {
   await database.db.delete(ledgerEntries).where(sql`${ledgerEntries.reversesId} is not null`);
   await database.db.delete(ledgerEntries).where(isNull(ledgerEntries.reversesId));
+  await database.db.delete(holderProfitShares);
   await database.db.delete(settings);
   await database.db.delete(orders);
   await database.db.delete(customers);
@@ -160,6 +164,63 @@ test("a later statement carries earlier capital forward and stops retained profi
   assert.equal(statement.closingCapital, 63_000);
   assert.equal(statement.retainedProfit, 7_000, "profit up to 12 March, before any distribution");
   assert.equal(statement.profitShareOfRetained, 4_900);
+});
+
+test("a statement uses the profit share in force at its end date, not today's share", async () => {
+  await seedBooks();
+  await database.db.insert(holderProfitShares).values([
+    { holderId: HOLDER_ONE, profitShareBp: 5_000, effectiveFrom: "2026-03-01" },
+    { holderId: HOLDER_ONE, profitShareBp: 7_000, effectiveFrom: "2026-04-01" },
+  ]);
+
+  const march = (await ledger.getHolderStatement(HOLDER_ONE, MARCH))!;
+  assert.equal(march.profitShareBp, 5_000);
+  assert.equal(march.profitShareEffectiveFrom, "2026-03-01");
+  assert.equal(march.profitShareOfRetained, 1_500, "50% of the 3,000 retained at the end of March");
+
+  const april = (await ledger.getHolderStatement(HOLDER_ONE, { from: "2026-04-01", to: "2026-04-30" }))!;
+  assert.equal(april.profitShareBp, 7_000);
+  assert.equal(april.profitShareEffectiveFrom, "2026-04-01");
+  assert.equal(april.profitShareOfRetained, 2_100, "70% of the 3,000 retained after March distributions");
+});
+
+test("a holder whose history starts later has no share before they joined", async () => {
+  await seedBooks();
+  await database.db
+    .insert(holderProfitShares)
+    .values({ holderId: HOLDER_ONE, profitShareBp: 7_000, effectiveFrom: "2026-04-01" });
+
+  const march = (await ledger.getHolderStatement(HOLDER_ONE, MARCH))!;
+  assert.equal(march.profitShareBp, 0);
+  assert.equal(march.profitShareOfRetained, 0);
+});
+
+test("share resolution falls back to the current row only when there is no dated history", async () => {
+  await database.db
+    .insert(holderProfitShares)
+    .values({ holderId: HOLDER_ONE, profitShareBp: 5_000, effectiveFrom: "2026-03-01" });
+
+  assert.deepEqual(await shares.getShareAsOf(database.db, { id: HOLDER_ONE, profitShareBp: 7_000 }, "2026-02-01"), {
+    profitShareBp: 0,
+    effectiveFrom: null,
+  });
+  assert.deepEqual(await shares.getShareAsOf(database.db, { id: HOLDER_ONE, profitShareBp: 7_000 }, "2026-03-15"), {
+    profitShareBp: 5_000,
+    effectiveFrom: "2026-03-01",
+  });
+  assert.deepEqual(await shares.getShareAsOf(database.db, { id: HOLDER_TWO, profitShareBp: 3_000 }, "2026-01-01"), {
+    profitShareBp: 3_000,
+    effectiveFrom: null,
+  });
+});
+
+test("recording a share twice on the same day updates one entry instead of duplicating it", async () => {
+  await shares.recordProfitShare(database.db, HOLDER_ONE, 4_000, "2026-03-01");
+  await shares.recordProfitShare(database.db, HOLDER_ONE, 4_500, "2026-03-01");
+
+  const rows = await database.db.select().from(holderProfitShares);
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].profitShareBp, 4_500);
 });
 
 let orderNumber = 0;

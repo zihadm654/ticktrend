@@ -65,7 +65,7 @@ export function HolderEditor({ holders, statementsEnabled = true }: { holders: H
         <p>
           Active ownership totals <strong>{pct(activeTotal)}%</strong> of 100%. Profit shares total{" "}
           <strong>{pct(profitTotal)}%</strong>; profit share is independent and is normalised when a distribution is
-          split.
+          split. A share change takes effect today, so statements already printed keep the share they used.
         </p>
         {message?.errors && (
           <ul>

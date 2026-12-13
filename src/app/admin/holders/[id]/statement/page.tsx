@@ -78,8 +78,16 @@ export default async function HolderStatementPage({
             <dd>{pct(holder.ownershipBp)}</dd>
           </div>
           <div>
-            <dt>Profit share</dt>
-            <dd>{pct(holder.profitShareBp)}</dd>
+            <dt>Profit share at {day(period.to)}</dt>
+            <dd>
+              {pct(statement.profitShareBp)}
+              <br />
+              <small className="admin-muted">
+                {statement.profitShareEffectiveFrom
+                  ? `In force from ${day(statement.profitShareEffectiveFrom)}.`
+                  : "No dated history; the holder's current share applies."}
+              </small>
+            </dd>
           </div>
           <div>
             <dt>Opening capital</dt>
@@ -122,12 +130,21 @@ export default async function HolderStatementPage({
             <dd>{formatMoney(statement.retainedProfit)}</dd>
           </div>
           <div>
-            <dt>Your share ({pct(holder.profitShareBp)})</dt>
+            <dt>Your share ({pct(statement.profitShareBp)})</dt>
             <dd>
               <strong>{formatMoney(statement.profitShareOfRetained)}</strong> <Tag tone="info">Computed</Tag>
             </dd>
           </div>
         </dl>
+        {statement.profitShareBp !== holder.profitShareBp ? (
+          <div className="admin-callout" data-tone="info">
+            <p>
+              This statement uses the {pct(statement.profitShareBp)} share in force on {day(period.to)}. Today&apos;s
+              share is {pct(holder.profitShareBp)}, so a newer statement will produce a different figure. A later change
+              never rewrites this one.
+            </p>
+          </div>
+        ) : null}
         <div className="admin-callout" data-tone="info">
           <p>
             This is not a payment. A distribution is a cash movement and reduces retained profit; it is shown separately
