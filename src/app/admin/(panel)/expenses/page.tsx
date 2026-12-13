@@ -40,10 +40,11 @@ export default async function ExpensesPage({
   const goLive = await getGoLiveDate();
   if (!goLive) redirect("/admin/books");
   const p = await searchParams;
-  const period = monthPeriod(p.month);
+  const today = new Date().toLocaleDateString("en-CA", { timeZone: ADMIN_TIME_ZONE });
+  const sinceGoLive = p.range === "since-go-live";
+  const period = sinceGoLive ? { month: "", from: goLive, to: today } : monthPeriod(p.month);
   const categoryFilter = idOrUndefined(p.category);
   const accountFilter = idOrUndefined(p.account);
-  const today = new Date().toLocaleDateString("en-CA", { timeZone: ADMIN_TIME_ZONE });
 
   const [categories, accounts, list] = await Promise.all([
     db
@@ -106,10 +107,19 @@ export default async function ExpensesPage({
       </Panel>
 
       <form className="admin-filters" method="get" action="/admin/expenses" role="search">
-        <label className="admin-search-field">
-          <span className="admin-sr-only">Month</span>
-          <input type="month" name="month" defaultValue={period.month} aria-label="Filter by month" />
-        </label>
+        {sinceGoLive ? (
+          <>
+            <input type="hidden" name="range" value="since-go-live" />
+            <span className="admin-muted">
+              Whole books · {formatDate(new Date(`${goLive}T00:00:00`))} – {formatDate(new Date(`${today}T00:00:00`))}
+            </span>
+          </>
+        ) : (
+          <label className="admin-search-field">
+            <span className="admin-sr-only">Month</span>
+            <input type="month" name="month" defaultValue={period.month} aria-label="Filter by month" />
+          </label>
+        )}
         <select name="category" defaultValue={categoryFilter ?? ""} aria-label="Filter by category">
           <option value="">All categories</option>
           {categories.map((category) => (
@@ -130,7 +140,10 @@ export default async function ExpensesPage({
           <Filter size={14} /> Apply
         </button>
         <Link className="admin-btn sm ghost" href="/admin/expenses">
-          Clear
+          This month
+        </Link>
+        <Link className="admin-btn sm ghost" href="/admin/expenses?range=since-go-live">
+          Since go-live
         </Link>
       </form>
 

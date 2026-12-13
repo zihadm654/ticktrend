@@ -106,7 +106,7 @@ export default async function BooksPage({
   const totalCash = balances.reduce((total, account) => total + account.balance, 0);
   const periodCashMovement = balances.reduce((total, account) => total + (account.periodMovement ?? 0), 0);
   const gap = totals.earned - totals.collected;
-  const gapLabel = gap >= 0 ? "Confirmed, not yet delivered" : "Collected for earlier orders";
+  const gapLabel = gap >= 0 ? "Earned, not yet collected" : "Collected for earlier orders";
 
   return (
     <>
@@ -142,6 +142,9 @@ export default async function BooksPage({
         </button>
         <Link className="admin-btn sm ghost" href="/admin/books">
           This month
+        </Link>
+        <Link className="admin-btn sm ghost" href={`/admin/books?from=${goLive}&to=${today}`}>
+          Since go-live
         </Link>
         <span className="admin-muted">
           {period.from === period.to ? day(period.from) : `${day(period.from)} – ${day(period.to)}`}
@@ -183,8 +186,9 @@ export default async function BooksPage({
               period
             </strong>{" "}
             across {unknownCost.orders} {unknownCost.orders === 1 ? "order" : "orders"}. Their cost is missing from the
-            figure above, so trading profit is higher than the truth. Set a cost price on those variants; past lines are
-            never rewritten.
+            figure above, so trading profit is higher than the truth. A cost price set on a variant now applies to
+            watches confirmed from then on; it never rewrites a past line, so this gap stays until those lines are
+            corrected at the source.
           </p>
         </div>
       ) : null}
@@ -208,14 +212,18 @@ export default async function BooksPage({
             <span className="admin-kpi-label">{gapLabel}</span>
             <strong className="admin-kpi-value">{formatMoney(Math.abs(gap))}</strong>
             <span className="admin-kpi-hint">
-              {gap >= 0 ? "Orders earned but not yet paid out" : "Cash from orders earned before this period"}
+              {gap >= 0
+                ? "Earned orders whose cash has not reached a wallet yet"
+                : "Cash from orders earned before this period"}
             </span>
           </div>
         </div>
         <div className="admin-callout" data-tone="info">
           <p>
-            The gap is orders confirmed but not yet delivered. Collection happens on delivery, so an earned order waits
-            in this difference until its cash arrives. Returns move both figures.
+            The gap runs in two directions. When earned is higher, those orders are confirmed but their cash has not
+            arrived; collection happens on delivery. When collected is higher, the cash belongs to orders earned before
+            this period. Returns move both figures. Deliveries that never reached the ledger widen the gap — the warning
+            above repairs them.
           </p>
         </div>
       </Panel>

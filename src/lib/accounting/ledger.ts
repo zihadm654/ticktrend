@@ -449,9 +449,16 @@ export type UnknownCostCoverage = {
  * COGS only contains known frozen costs, so an unknown line silently flatters
  * margin. Report the missing coverage separately instead of treating it as zero.
  */
+/**
+ * Margin the period's COGS left out because the line had no frozen cost. Only
+ * orders that are still delivered count: a returned order's cost no longer
+ * affects the books, and a delivery before go-live never entered them.
+ */
 export async function getUnknownCostCoverage(periodInput: unknown): Promise<UnknownCostCoverage> {
   assertAccountingEnabled();
   const period = ledgerPeriodSchema.parse(periodInput);
+  const goLive = await getGoLiveDate();
+  if (!goLive) return { orders: 0, units: 0 };
   const [row] = await db
     .select({
       orders: sql<string>`count(distinct ${orders.id})::bigint`,
@@ -465,10 +472,11 @@ export async function getUnknownCostCoverage(periodInput: unknown): Promise<Unkn
         eq(orderEvents.orderId, orders.id),
         eq(orderEvents.type, "status_change"),
         eq(orderEvents.toStatus, "delivered"),
+        sql`(${orderEvents.createdAt} at time zone ${DHAKA})::date >= ${goLive}`,
         sql`(${orderEvents.createdAt} at time zone ${DHAKA})::date between ${period.from} and ${period.to}`,
       ),
     )
-    .where(isNull(orderItems.costPrice));
+    .where(and(eq(orders.status, "delivered"), isNull(orderItems.costPrice)));
   return { orders: wholeTaka(row?.orders), units: wholeTaka(row?.units) };
 }
 

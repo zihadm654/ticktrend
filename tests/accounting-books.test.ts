@@ -53,6 +53,7 @@ beforeEach(async () => {
   await database.db.delete(settings);
   await database.db.delete(orders);
   await database.db.delete(customers);
+  await database.db.insert(settings).values({ key: settingsModule.GO_LIVE_SETTING_KEY, value: GO_LIVE });
 });
 
 after(async () => {
@@ -74,7 +75,8 @@ const entry = (overrides: Record<string, unknown> = {}) => ({
 async function seedBooks() {
   await database.db
     .insert(settings)
-    .values({ key: settingsModule.GO_LIVE_SETTING_KEY, value: GO_LIVE });
+    .values({ key: settingsModule.GO_LIVE_SETTING_KEY, value: GO_LIVE })
+    .onConflictDoUpdate({ target: settings.key, set: { value: GO_LIVE } });
   await ledger.postEntry(entry({ kind: "opening_balance", direction: "in", amount: 100_000 }));
   await ledger.postEntry(
     entry({ kind: "opening_capital", direction: "in", amount: 60_000, holderId: HOLDER_ONE }),
@@ -161,7 +163,12 @@ test("a later statement carries earlier capital forward and stops retained profi
 });
 
 let orderNumber = 0;
-async function addDeliveredOrder(deliveredAt: string, lines: { quantity: number; costPrice: number | null }[]) {
+async function addDeliveredOrder(
+  deliveredAt: string,
+  lines: { quantity: number; costPrice: number | null }[],
+  status: "delivered" | "returned" = "delivered",
+  returnedAt?: string,
+) {
   const suffix = ++orderNumber;
   const customerId = `books-customer-${suffix}`;
   const orderId = `books-order-${suffix}`;
@@ -182,7 +189,7 @@ async function addDeliveredOrder(deliveredAt: string, lines: { quantity: number;
     subtotal: 10_000,
     total: 10_000,
     paymentMethod: "cod",
-    status: "delivered",
+    status,
     createdAt: new Date(deliveredAt),
   });
   await database.db.insert(orderItems).values(
@@ -206,6 +213,17 @@ async function addDeliveredOrder(deliveredAt: string, lines: { quantity: number;
     createdAt: new Date(deliveredAt),
     updatedAt: new Date(deliveredAt),
   });
+  if (returnedAt) {
+    await database.db.insert(orderEvents).values({
+      orderId,
+      type: "status_change",
+      fromStatus: "delivered",
+      toStatus: "returned",
+      actor: "fixture-admin",
+      createdAt: new Date(returnedAt),
+      updatedAt: new Date(returnedAt),
+    });
+  }
 }
 
 test("unknown cost coverage names the delivered orders and units that COGS leaves out", async () => {
@@ -218,4 +236,21 @@ test("unknown cost coverage names the delivered orders and units that COGS leave
   await addDeliveredOrder("2026-02-28T10:00:00Z", [{ quantity: 5, costPrice: null }]);
 
   assert.deepEqual(await ledger.getUnknownCostCoverage(MARCH), { orders: 2, units: 5 });
+});
+
+test("unknown cost coverage ignores returned-after-delivery and pre-go-live orders", async () => {
+  await addDeliveredOrder("2026-03-05T10:00:00Z", [{ quantity: 2, costPrice: null }]);
+  await addDeliveredOrder("2026-03-06T10:00:00Z", [{ quantity: 3, costPrice: null }]);
+  await addDeliveredOrder(
+    "2026-03-07T10:00:00Z",
+    [{ quantity: 4, costPrice: null }],
+    "returned",
+    "2026-03-08T10:00:00Z",
+  );
+  await addDeliveredOrder("2026-02-28T10:00:00Z", [{ quantity: 5, costPrice: null }]);
+
+  assert.deepEqual(await ledger.getUnknownCostCoverage({ from: "2026-02-01", to: "2026-03-31" }), {
+    orders: 2,
+    units: 5,
+  });
 });

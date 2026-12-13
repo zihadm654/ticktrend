@@ -6,7 +6,7 @@ understands what the earned-vs-collected gap actually means.
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** done
 
 - [ ] Unknown-cost coverage counts only orders currently delivered, delivered on
       or after go-live, and delivered inside the chosen period.
@@ -27,3 +27,13 @@ understands what the earned-vs-collected gap actually means.
 ## Comments
 
 Landed as `fix(accounting): honest report coverage and whole-life shortcuts`.
+
+- Unknown-cost coverage now requires a delivery on or after go-live, inside the
+  period, for an order that is still delivered. Returned-after-delivery and
+  pre-go-live orders no longer inflate the warning.
+- Books gains a "Since go-live" link beside "This month"; expenses accepts
+  `range=since-go-live`, hides the month input in that mode and labels the whole
+  books range.
+- The earned-vs-collected copy now names both directions, says collection
+  happens on delivery, and points at unposted deliveries. The unknown-cost copy
+  says a cost set now applies to future confirmed orders only.
