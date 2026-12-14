@@ -14,6 +14,8 @@ import { isAccountingEnabled } from "@/lib/accounting/availability";
 import { OPENING_CAPITAL_GROUP } from "@/lib/accounting/constants";
 import { splitByProfitShare } from "@/lib/accounting/distribution";
 import { postEntryInTransaction } from "@/lib/accounting/ledger";
+import { reconcileOrderBooksInTransaction } from "@/lib/accounting/orders";
+import { ensureInitialShares } from "@/lib/accounting/shares";
 import { GO_LIVE_SETTING_KEY } from "@/lib/accounting/settings";
 import { ADMIN_TIME_ZONE } from "@/lib/admin/format";
 import { transitionOrderInTransaction } from "@/lib/orders/transitions";
@@ -192,7 +194,9 @@ async function seedOrders(tx: DbTransaction, now: Date, adminId: string) {
       const quantity = offset === 0 && index % 5 === 0 ? 2 : 1;
       itemRows.push({ orderId, variantId: item.variant.id, productName: item.product.name, brandName: item.brand.name,
         variantLabel: item.variant.optionLabel ?? "Standard", imageUrl: image?.url,
-        unitPrice: item.variant.price, quantity, lineTotal: item.variant.price * quantity, ...dates(createdAt) });
+        unitPrice: item.variant.price, quantity, lineTotal: item.variant.price * quantity,
+        // Freeze the cost the demo sold at, just as confirmation does.
+        costPrice: item.variant.costPrice, ...dates(createdAt) });
     }
     const subtotal = itemRows.reduce((sum, item) => sum + item.lineTotal, 0);
     const deliveryFee = storeConfig.checkout.freeDeliveryOver !== null && subtotal >= storeConfig.checkout.freeDeliveryOver ? 0 : zone.fee;
@@ -290,6 +294,7 @@ async function seedBooks(tx: DbTransaction, now: Date): Promise<boolean> {
   const categories = await tx.select().from(expenseCategories);
   const category = (name: string) => categories.find((row) => row.name === name) ?? categories[0];
   await tx.insert(settings).values({ key: GO_LIVE_SETTING_KEY, value: goLiveDate });
+  await ensureInitialShares(tx, goLiveDate);
 
   const actor = "system";
   for (const line of opening) {
@@ -390,6 +395,11 @@ async function seedBooks(tx: DbTransaction, now: Date): Promise<boolean> {
       actor,
     });
   }
+
+  // The demo catalog seeds delivered orders before the books exist, so post
+  // their sales and costs now, at the event dates, rather than leaving a demo
+  // whose dashboard and books disagree.
+  await reconcileOrderBooksInTransaction(tx, actor);
 
   await markSeeded(tx, `${demoSeedKey}_accounting`, now);
   return true;
@@ -496,7 +506,7 @@ async function main() {
   console.log(`Optional fixtures: coupons ${storeConfig.features.coupons ? "enabled (3)" : "disabled"}; reviews ${storeConfig.features.reviews ? "enabled" : "disabled"}. Admin account checked without resetting existing credentials.`);
   console.log(
     result.booksSeeded
-      ? "Seeded fictional books: wallets, expense categories, two holders, go-live opening balances, expenses and one distribution."
+      ? "Seeded fictional books: wallets, expense categories, two holders, go-live opening balances, delivered sales, expenses and one distribution."
       : isAccountingEnabled()
         ? "Accounting left untouched: books already seeded or a real ledger exists."
         : "Accounting skipped: the feature is off or demo mode is on.",
