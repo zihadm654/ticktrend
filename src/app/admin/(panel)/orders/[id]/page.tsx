@@ -19,6 +19,7 @@ import { db } from "@/db";
 import { orders, orderEvents, type OrderStatus } from "@/db/schema";
 import { requireAdmin } from "@/lib/admin/session";
 import { formatMoney } from "@/lib/money";
+import { calculateOrderMargin } from "@/lib/accounting/margins";
 import {
   FULFILMENT_STEPS,
   PAYMENT_LABELS,
@@ -67,6 +68,8 @@ export default async function Order({
   const reachedIndex = FULFILMENT_STEPS.indexOf(branchFrom as (typeof FULFILMENT_STEPS)[number]);
   const zone = storeConfig.checkout.deliveryZones.find((z) => z.id === o.deliveryZoneId);
   const itemCount = o.items.reduce((sum, i) => sum + i.quantity, 0);
+  const margin = calculateOrderMargin(o.items, { returned: o.status === "returned" });
+  const marginVisible = o.status !== "pending" && o.status !== "cancelled" && o.status !== "returned";
   return (
     <>
       <PageHeader
@@ -126,6 +129,13 @@ export default async function Order({
                     <small>{i.brandName}</small>
                     <strong>{i.productName}</strong>
                     <span>{i.variantLabel}</span>
+                    {marginVisible ? (
+                      <small className="admin-muted">
+                        {i.costPrice === null
+                          ? "Cost unknown"
+                          : `${formatMoney(i.costPrice)} cost · ${formatMoney((i.unitPrice - i.costPrice) * i.quantity)} margin`}
+                      </small>
+                    ) : null}
                   </span>
                   <span className="admin-line-qty">
                     {i.quantity} × {formatMoney(i.unitPrice)}
@@ -154,6 +164,44 @@ export default async function Order({
                 <dd>{formatMoney(o.total)}</dd>
               </div>
             </dl>
+            {marginVisible ? (
+              <>
+                <dl className="admin-totals">
+                  <div>
+                    <dt>Product revenue</dt>
+                    <dd>{formatMoney(margin.revenue)}</dd>
+                  </div>
+                  <div>
+                    <dt>Known cost</dt>
+                    <dd>{formatMoney(margin.knownCost)}</dd>
+                  </div>
+                  <div className="grand">
+                    <dt>Gross margin</dt>
+                    <dd>{formatMoney(margin.knownGrossMargin)}</dd>
+                  </div>
+                </dl>
+                <p className="admin-muted">
+                  Product margin only. Delivery fee and discount stay in the totals above; shop expenses are not
+                  allocated to this order.
+                </p>
+                {margin.hasUnknownCost ? (
+                  <div className="admin-callout" data-tone="warn">
+                    <p>
+                      {margin.unknownUnits} {margin.unknownUnits === 1 ? "unit has" : "units have"} no frozen cost, so
+                      the margin above covers only the known lines. The missing cost is not valued at zero.
+                    </p>
+                  </div>
+                ) : null}
+              </>
+            ) : (
+              <p className="admin-muted">
+                {o.status === "pending"
+                  ? "Cost freezes when this order is confirmed, so margin is not known yet."
+                  : o.status === "returned"
+                    ? "Returned order — the sale and its cost cancel, so margin is zero."
+                    : "Cancelled order — margin is not recognised."}
+              </p>
+            )}
           </Panel>
 
           <Panel title="Timeline" description="Status changes, calls and notes, newest first">

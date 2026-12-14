@@ -7,7 +7,7 @@ at confirmation, and a returned order nets to zero.
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** done
 
 - [ ] A shared margin calculation returns per-line and order gross margin from frozen line costs.
 - [ ] Known lines use the frozen cost, never today's option cost.
@@ -17,3 +17,15 @@ at confirmation, and a returned order nets to zero.
 - [ ] A pending order shows that cost freezes at confirmation rather than a margin.
 - [ ] The order detail page shows the figures at 360 px and desktop.
 - [ ] `pnpm lint`, `pnpm typecheck` and `pnpm test` pass.
+
+## Comments
+
+Landed as `feat(orders): show gross margin from frozen costs`.
+
+- A shared margin calculation returns unit margin, line margin and order gross
+  margin from the frozen cost on each line. Known revenue and unknown units are
+  reported separately, so a missing cost never becomes zero margin.
+- A returned order reports zero; a pending order says cost freezes at
+  confirmation; a cancelled order says margin is not recognised.
+- Order detail shows product revenue, known cost, gross margin and an unknown
+  cost warning, with per-line unit cost and margin for recognised orders.
