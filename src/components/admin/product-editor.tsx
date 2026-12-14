@@ -39,6 +39,7 @@ const blankVariant = () => ({
   optionLabel: "",
   retailPrice: 0,
   price: 0,
+  costPrice: null as number | null,
   stockQuantity: 0,
   barcode: null as string | null,
   isDefault: false,
@@ -564,6 +565,28 @@ export function ProductEditor({
                             <input type="number" inputMode="numeric" min={0} step={1} value={v.price} onChange={(e) => variant(i, "price", Number(e.target.value))} aria-invalid={Boolean(err("price"))} />
                           </span>
                           <FieldError error={err("price")} />
+                        </label>
+                        <label className="admin-field">
+                          <span>Cost per unit</span>
+                          <span className="admin-input-affix">
+                            <em>{currency}</em>
+                            <input
+                              type="number"
+                              inputMode="numeric"
+                              min={0}
+                              step={1}
+                              value={v.costPrice ?? ""}
+                              placeholder="Unknown"
+                              onChange={(e) => variant(i, "costPrice", e.target.value === "" ? null : Number(e.target.value))}
+                              aria-invalid={Boolean(err("costPrice"))}
+                            />
+                          </span>
+                          <FieldError error={err("costPrice")} />
+                          <small className={v.costPrice !== null && v.price < v.costPrice ? "admin-error-text" : "admin-hint"}>
+                            {v.costPrice === null
+                              ? "Cost unknown — this option's margin will be unknown."
+                              : `${formatMoney(v.price - v.costPrice)} margin${v.price > 0 ? ` · ${Math.round(((v.price - v.costPrice) / v.price) * 100)}%` : ""}`}
+                          </small>
                         </label>
                         <label className="admin-field">
                           <span>In stock</span>

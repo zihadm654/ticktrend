@@ -109,6 +109,7 @@ const input = () => ({
       optionLabel: "Midnight blue · leather strap",
       retailPrice: 20000,
       price: 18000,
+      costPrice: 12000,
       stockQuantity: 6,
       barcode: "8901234567890",
       isDefault: true,
@@ -119,6 +120,7 @@ const input = () => ({
       optionLabel: "Silver · steel bracelet",
       retailPrice: 22000,
       price: 22000,
+      costPrice: null,
       stockQuantity: 4,
       barcode: null,
       isDefault: false,
@@ -134,6 +136,8 @@ test("product validation accepts a watch with two options and feature ids", () =
   assert.ok(parsed.success, JSON.stringify(parsed.error?.issues));
   assert.equal(parsed.data.variants.length, 2);
   assert.equal(parsed.data.variants[0].optionLabel, "Midnight blue · leather strap");
+  assert.equal(parsed.data.variants[0].costPrice, 12000);
+  assert.equal(parsed.data.variants[1].costPrice, null);
   assert.deepEqual(parsed.data.featureIds, ["feature-sapphire", "feature-date"]);
   assert.equal(parsed.data.caseSizeMm, 40);
 });
@@ -151,6 +155,20 @@ test("product validation rejects fractional money, excess prices and broken opti
       variants: [{ ...p.variants[0], price: 1.5 }, p.variants[1]],
     }).some((i) => i.startsWith("variants.0.price")),
   );
+  // Cost is nullable, but when present it is a non-negative integer.
+  assert.ok(
+    issue({
+      ...p,
+      variants: [{ ...p.variants[0], costPrice: -1 }, p.variants[1]],
+    }).some((i) => i.startsWith("variants.0.costPrice")),
+  );
+  assert.ok(
+    issue({
+      ...p,
+      variants: [{ ...p.variants[0], costPrice: 1.5 }, p.variants[1]],
+    }).some((i) => i.startsWith("variants.0.costPrice")),
+  );
+  assert.equal(productSchema.safeParse({ ...p, variants: [{ ...p.variants[0], costPrice: 0 }, p.variants[1]] }).success, true);
   // A selling price above retail is rejected against the offending option.
   assert.ok(
     issue({
@@ -240,10 +258,10 @@ test("a watch saves with both options and its features, then reloads intact", as
   assert.equal(saved?.launchYear, 2024);
   assert.equal(saved?.countryOfOrigin, "Japan");
   assert.deepEqual(
-    saved?.variants.map((v) => [v.optionLabel, v.price, v.stockQuantity, v.isDefault]).sort(),
+    saved?.variants.map((v) => [v.optionLabel, v.price, v.stockQuantity, v.isDefault, v.costPrice]).sort(),
     [
-      ["Midnight blue · leather strap", 18000, 6, true],
-      ["Silver · steel bracelet", 22000, 4, false],
+      ["Midnight blue · leather strap", 18000, 6, true, 12000],
+      ["Silver · steel bracelet", 22000, 4, false, null],
     ],
   );
   assert.deepEqual(
@@ -263,6 +281,21 @@ test("a watch saves with both options and its features, then reloads intact", as
     (await reload())?.features.map((f) => f.featureId),
     ["feature-lume"],
   );
+  // Clearing the field returns the option to an honestly unknown cost.
+  await catalog.saveProductRecord(id, {
+    ...p,
+    featureIds: ["feature-lume"],
+    variants: p.variants.map((v) => {
+      const stored = saved!.variants.find((row) => row.sku === v.sku)!;
+      return {
+        ...v,
+        costPrice: v.isDefault ? null : v.costPrice,
+        id: stored.id,
+        expectedStock: stored.stockQuantity,
+      };
+    }),
+  });
+  assert.equal((await reload())?.variants.find((v) => v.isDefault)?.costPrice, null);
 });
 test("product saves preserve option IDs, reject stock drift and roll back all edits", async () => {
   const p = input();
