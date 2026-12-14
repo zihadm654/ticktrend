@@ -30,6 +30,7 @@ import {
   whatsappHref,
 } from "@/lib/admin/format";
 import {
+  CourierCostForm,
   OrderActions,
   TimelineComposer,
   VerifyPayment,
@@ -336,6 +337,13 @@ export default async function Order({
               </div>
             </dl>
             {!o.paymentVerified && <VerifyPayment order={o} />}
+          </Panel>
+
+          <Panel
+            title="Delivery cost"
+            description="The shop's own courier cost, used to calculate actual profit. It never changes the customer's total."
+          >
+            <CourierCostForm order={o} />
           </Panel>
 
           {(o.courierName || o.cancelledReason) && (

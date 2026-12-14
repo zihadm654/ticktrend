@@ -105,6 +105,30 @@ test("holder shares are basis points between 0 and 10000", async () => {
   await holder(10000, 10000);
 });
 
+test("expense categories default to overhead and can opt out", async () => {
+  const [overhead] = await database.db
+    .insert(expenseCategories)
+    .values({ name: `Overhead ${crypto.randomUUID()}` })
+    .returning();
+  const [delivery] = await database.db
+    .insert(expenseCategories)
+    .values({ name: `Courier ${crypto.randomUUID()}`, isOverhead: false })
+    .returning();
+  assert.equal(overhead.isOverhead, true);
+  assert.equal(delivery.isOverhead, false);
+});
+
+test("an order's courier cost defaults to zero and rejects a negative amount", async () => {
+  const [saved] = await database.db
+    .select({ courierCost: orders.courierCost })
+    .from(orders)
+    .where(eq(orders.id, "order"));
+  assert.equal(saved.courierCost, 0);
+  await assert.rejects(
+    database.db.update(orders).set({ courierCost: -1 }).where(eq(orders.id, "order")),
+  );
+});
+
 test("an expense category cannot be deleted while an entry uses it", async () => {
   const [category] = await database.db.insert(expenseCategories).values({ name: `Category ${crypto.randomUUID()}` }).returning();
   await insertEntry({ expenseCategoryId: category.id });

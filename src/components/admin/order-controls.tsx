@@ -21,6 +21,7 @@ import { updateOrder } from "@/lib/admin/actions";
 import type { ActionResult } from "@/lib/admin/schema";
 import { ORDER_TRANSITIONS } from "@/lib/orders/matrix";
 import { PAYMENT_LABELS } from "@/lib/admin/format";
+import { storeConfig } from "../../../store.config";
 type Order = typeof orders.$inferSelect;
 type Target = (typeof ORDER_TRANSITIONS)[keyof typeof ORDER_TRANSITIONS][number];
 const actions: Record<Target, { label: string; verb: string; icon: LucideIcon; blurb: string }> = {
@@ -287,6 +288,47 @@ export function VerifyPayment({ order }: { order: Order }) {
       </button>
       <FormError result={result} />
     </>
+  );
+}
+
+export function CourierCostForm({ order }: { order: Order }) {
+  const { run, pending, result } = useOrderAction(order.id);
+  const [cost, setCost] = useState(String(order.courierCost));
+  return (
+    <form
+      className="admin-form"
+      onSubmit={(e) => {
+        e.preventDefault();
+        run({ kind: "courier", courierCost: Number(cost) });
+      }}
+    >
+      <label className="admin-field">
+        <span>Actual courier cost</span>
+        <span className="admin-input-affix">
+          <em>{storeConfig.currency.symbol}</em>
+          <input
+            type="number"
+            inputMode="numeric"
+            min={0}
+            step={1}
+            required
+            value={cost}
+            onChange={(e) => setCost(e.target.value)}
+          />
+        </span>
+        <small className="admin-hint">
+          What the shop paid to send this parcel. Separate from the delivery fee charged to the customer; enter 0 for
+          pickup or free delivery.
+        </small>
+      </label>
+      <div className="admin-form-foot">
+        <span className="admin-muted">Courier bills already recorded in Books → Expenses are not posted again.</span>
+        <button className="admin-btn sm" disabled={pending || cost === ""}>
+          {pending && <LoaderCircle size={14} className="admin-spin" />} Save courier cost
+        </button>
+      </div>
+      <FormError result={result} />
+    </form>
   );
 }
 

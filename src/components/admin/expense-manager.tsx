@@ -16,7 +16,14 @@ import { ConfirmButton, FieldError } from "./fields";
 import { storeConfig } from "../../../store.config";
 
 export type ExpenseAccount = { id: string; name: string; kind: string; isActive: boolean };
-export type ExpenseCategory = { id: string; name: string; isActive: boolean; sortOrder: number; usedCount: number };
+export type ExpenseCategory = {
+  id: string;
+  name: string;
+  isActive: boolean;
+  isOverhead: boolean;
+  sortOrder: number;
+  usedCount: number;
+};
 
 const currency = storeConfig.currency.symbol;
 
@@ -244,6 +251,7 @@ export function ExpenseCategories({ rows }: { rows: ExpenseCategory[] }) {
               <th>Category</th>
               <th>Used</th>
               <th>Status</th>
+              <th className="center">Overhead</th>
               <th className="center">Order</th>
               <th className="center">Active</th>
               <th />
@@ -319,6 +327,15 @@ function CategoryRow({
     });
   }
 
+  function toggleOverhead(isOverhead: boolean) {
+    start(async () => {
+      const r = await saveExpenseCategory(row.id, { name: row.name, isOverhead });
+      if (r.ok) toast.success(r.message);
+      else toast.error(r.message);
+      router.refresh();
+    });
+  }
+
   function remove() {
     start(async () => {
       const r = await deleteExpenseCategory(row.id);
@@ -343,6 +360,19 @@ function CategoryRow({
       </td>
       <td data-label="Used">{row.usedCount ? `${row.usedCount} ${row.usedCount === 1 ? "entry" : "entries"}` : <span className="admin-muted">Unused</span>}</td>
       <td data-label="Status">{row.isActive ? "On" : <span className="admin-muted">Off</span>}</td>
+      <td className="center" data-label="Overhead">
+        <label className="admin-switch-row">
+          <span className="admin-sr-only">Allocate {row.name} across sold units</span>
+          <input
+            type="checkbox"
+            role="switch"
+            className="admin-switch"
+            checked={row.isOverhead}
+            disabled={disabled}
+            onChange={(e) => toggleOverhead(e.target.checked)}
+          />
+        </label>
+      </td>
       <td className="center" data-label="Order">
         <span className="admin-sort-moves">
           <button type="button" className="admin-btn icon sm ghost" aria-label={`Move ${row.name} up`} disabled={first || disabled} onClick={() => onMove(index, index - 1)}>

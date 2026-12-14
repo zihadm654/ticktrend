@@ -52,6 +52,7 @@ export default async function ExpensesPage({
         id: expenseCategories.id,
         name: expenseCategories.name,
         isActive: expenseCategories.isActive,
+        isOverhead: expenseCategories.isOverhead,
         sortOrder: expenseCategories.sortOrder,
         usedCount: count(ledgerEntries.id),
       })
@@ -223,11 +224,11 @@ export default async function ExpensesPage({
 
       <Panel
         title="Expense categories"
-        description="Rename, reorder, or switch a category off. A used category is never deleted."
+        description="Rename, reorder, or switch a category off. A used category is never deleted. Overhead categories are allocated across delivered units; switch Courier off so its bill is not counted twice."
         actions={<Tags size={16} aria-hidden />}
       >
         <ExpenseCategories
-          key={categories.map((category) => `${category.id}:${category.name}:${category.isActive}:${category.sortOrder}`).join("|")}
+          key={categories.map((category) => `${category.id}:${category.name}:${category.isActive}:${category.isOverhead}:${category.sortOrder}`).join("|")}
           rows={categories.map((category) => ({ ...category, usedCount: Number(category.usedCount) }))}
         />
       </Panel>

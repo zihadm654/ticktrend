@@ -8,13 +8,13 @@ field is an attribution figure.
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Orders carry a non-negative courier cost in minor units, defaulting to zero.
-- [ ] An admin can edit the courier cost on the order detail, including after delivery.
-- [ ] Courier cost is never shown to customers.
-- [ ] Expense categories persist an overhead flag, defaulting to on.
-- [ ] The expense category editor exposes the flag.
-- [ ] The seed marks Courier as non-overhead and leaves rent, utilities and similar costs as overhead.
-- [ ] The ledger still records courier bills once; the order field does not post a second expense.
-- [ ] `pnpm lint`, `pnpm typecheck` and `pnpm test` pass.
+- [x] Orders carry a non-negative courier cost in minor units, defaulting to zero.
+- [x] An admin can edit the courier cost on the order detail, including after delivery.
+- [x] Courier cost is never shown to customers.
+- [x] Expense categories persist an overhead flag, defaulting to on.
+- [x] The expense category editor exposes the flag.
+- [x] The seed marks Courier as non-overhead and leaves rent, utilities and similar costs as overhead.
+- [x] The ledger still records courier bills once; the order field does not post a second expense.
+- [x] `pnpm lint`, `pnpm typecheck` and `pnpm test` pass.

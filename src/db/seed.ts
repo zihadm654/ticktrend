@@ -229,7 +229,13 @@ async function seedOrders(tx: DbTransaction, now: Date, adminId: string) {
   }
 }
 
-const demoExpenseCategories = ["Rent", "Courier", "Packaging", "Advertising", "Utilities"];
+const demoExpenseCategories = [
+  { name: "Rent", isOverhead: true },
+  { name: "Courier", isOverhead: false },
+  { name: "Packaging", isOverhead: true },
+  { name: "Advertising", isOverhead: true },
+  { name: "Utilities", isOverhead: true },
+];
 
 const dhakaDay = (now: Date) => now.toLocaleDateString("en-CA", { timeZone: ADMIN_TIME_ZONE });
 
@@ -289,7 +295,7 @@ async function seedBooks(tx: DbTransaction, now: Date): Promise<boolean> {
   await tx.insert(capitalHolders).values([owner, partner]);
   await tx
     .insert(expenseCategories)
-    .values(demoExpenseCategories.map((name, index) => ({ name, sortOrder: index })))
+    .values(demoExpenseCategories.map((category, index) => ({ ...category, sortOrder: index })))
     .onConflictDoNothing();
   const categories = await tx.select().from(expenseCategories);
   const category = (name: string) => categories.find((row) => row.name === name) ?? categories[0];

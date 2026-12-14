@@ -152,6 +152,8 @@ export const orders = pgTable("orders", {
   customerName: text("customer_name").notNull(), customerPhone: text("customer_phone").notNull(), customerEmail: text("customer_email"),
   shippingAddress: jsonb("shipping_address").$type<ShippingAddress>().notNull(), deliveryZoneId: text("delivery_zone_id").notNull(),
   deliveryFee: integer("delivery_fee").notNull(), subtotal: integer("subtotal").notNull(), discount: integer("discount").notNull().default(0), total: integer("total").notNull(),
+  /** What the shop actually paid the courier. Attribution only; the bill lives in the ledger. */
+  courierCost: integer("courier_cost").notNull().default(0),
   paymentMethod: paymentMethod("payment_method").notNull(), paymentTxnId: text("payment_txn_id"), paymentVerified: boolean("payment_verified").notNull().default(false),
   couponCode: text("coupon_code"), customerNote: text("customer_note"), courierName: text("courier_name"), trackingId: text("tracking_id"),
   cancelledReason: text("cancelled_reason"), source: orderSource("source").notNull().default("web"), ...timestamps(),
@@ -159,6 +161,7 @@ export const orders = pgTable("orders", {
   index("orders_customer_idx").on(t.customerId), index("orders_status_created_idx").on(t.status, t.createdAt),
   index("orders_created_idx").on(t.createdAt), index("orders_phone_idx").on(t.customerPhone), index("orders_payment_idx").on(t.paymentMethod),
   check("orders_amounts_check", sql`${t.subtotal} >= 0 AND ${t.deliveryFee} >= 0 AND ${t.discount} >= 0 AND ${t.discount} <= ${t.subtotal} + ${t.deliveryFee} AND ${t.total} = ${t.subtotal} + ${t.deliveryFee} - ${t.discount}`),
+  check("orders_courier_cost_check", sql`${t.courierCost} >= 0`),
 ]);
 export const orderItems = pgTable("order_items", {
   id: id(), orderId: text("order_id").notNull().references(() => orders.id, { onDelete: "cascade" }),
@@ -242,7 +245,9 @@ export const holderProfitShares = pgTable("holder_profit_shares", {
 ]);
 export const expenseCategories = pgTable("expense_categories", {
   id: id(), name: text("name").notNull().unique(), sortOrder: integer("sort_order").notNull().default(0),
-  isActive: boolean("is_active").notNull().default(true), ...timestamps(),
+  isActive: boolean("is_active").notNull().default(true),
+  /** Running costs are allocated across sold units; delivery bills are not. */
+  isOverhead: boolean("is_overhead").notNull().default(true), ...timestamps(),
 });
 export const ledgerEntries = pgTable("ledger_entries", {
   id: id(), occurredAt: date("occurred_at").notNull(), kind: ledgerEntryKind("kind").notNull(),

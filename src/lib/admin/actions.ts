@@ -266,12 +266,13 @@ export async function updateOrder(
   const admin = await requireAdmin();
   if (!validId(id)) return invalidRequest;
   const schema = z.object({
-    kind: z.enum(["transition", "note", "call_logged", "payment"]),
+    kind: z.enum(["transition", "note", "call_logged", "payment", "courier"]),
     status: z.enum(s.orderStatus.enumValues).optional(),
     message: z.string().trim().max(5000).optional(),
     cancelledReason: z.string().trim().max(1000).optional(),
     courierName: z.string().trim().max(120).optional(),
     trackingId: z.string().trim().max(160).optional(),
+    courierCost: z.number().int().min(0).max(2_147_483_647).optional(),
     paymentVerified: z.boolean().optional(),
   });
   const parsed = schema.safeParse(input);
@@ -293,6 +294,15 @@ export async function updateOrder(
           .filter(Boolean)
           .join(" "),
       });
+    } else if (value.kind === "courier") {
+      if (value.courierCost === undefined)
+        return { ok: false, message: "Enter the courier cost." };
+      const [updated] = await db
+        .update(s.orders)
+        .set({ courierCost: value.courierCost })
+        .where(eq(s.orders.id, id))
+        .returning({ id: s.orders.id });
+      if (!updated) return { ok: false, message: "Order not found." };
     } else {
       if (value.kind !== "payment" && !value.message)
         return { ok: false, message: "Enter a note or call result." };

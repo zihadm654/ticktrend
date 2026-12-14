@@ -144,6 +144,7 @@ export async function saveExpenseCategory(
         .set({
           name: parsed.data.name,
           ...(parsed.data.isActive === undefined ? {} : { isActive: parsed.data.isActive }),
+          ...(parsed.data.isOverhead === undefined ? {} : { isOverhead: parsed.data.isOverhead }),
         })
         .where(eq(expenseCategories.id, id))
         .returning({ id: expenseCategories.id });
@@ -160,6 +161,7 @@ export async function saveExpenseCategory(
         name: parsed.data.name,
         sortOrder: Number(next?.sortOrder ?? 0) + 1,
         isActive: parsed.data.isActive ?? true,
+        isOverhead: parsed.data.isOverhead ?? true,
       })
       .returning({ id: expenseCategories.id });
     refresh();
