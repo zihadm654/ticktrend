@@ -29,9 +29,9 @@ const entryDate = (date: Date) =>
   date.toLocaleDateString("en-CA", { timeZone: ADMIN_TIME_ZONE });
 
 /**
- * Copy today's cost onto the order lines when the order is confirmed. Later
- * cost-price edits cannot rewrite a sale's margin, and a line whose variant has
- * no cost keeps null so reports can say "unknown" rather than "zero".
+ * Copy today's cost onto the order lines when the order is confirmed. A cost is
+ * required on every option, so confirmation refuses an uncosted line instead of
+ * freezing an unknown margin; later cost-price edits cannot rewrite a sale.
  */
 export async function freezeOrderCosts(
   tx: DbTransaction,
@@ -40,9 +40,15 @@ export async function freezeOrderCosts(
 ): Promise<void> {
   assertAccountingEnabled();
   const items = await tx
-    .select({ id: orderItems.id, variantId: orderItems.variantId })
+    .select({
+      id: orderItems.id,
+      variantId: orderItems.variantId,
+      productName: orderItems.productName,
+      variantLabel: orderItems.variantLabel,
+    })
     .from(orderItems)
     .where(eq(orderItems.orderId, orderId));
+  const costs: { id: string; costPrice: number }[] = [];
   for (const item of items) {
     if (!item.variantId) continue;
     const [variant] = await tx
@@ -50,11 +56,17 @@ export async function freezeOrderCosts(
       .from(productVariants)
       .where(eq(productVariants.id, item.variantId))
       .limit(1);
+    if (variant?.costPrice === null || variant?.costPrice === undefined)
+      throw new Error(
+        `Cannot confirm: ${item.productName} (${item.variantLabel}) has no purchase cost. Enter the option cost first.`,
+      );
+    costs.push({ id: item.id, costPrice: variant.costPrice });
+  }
+  for (const cost of costs)
     await tx
       .update(orderItems)
-      .set({ costPrice: variant?.costPrice ?? null, updatedAt: occurredAt })
-      .where(eq(orderItems.id, item.id));
-  }
+      .set({ costPrice: cost.costPrice, updatedAt: occurredAt })
+      .where(eq(orderItems.id, cost.id));
 }
 
 async function accountFor(tx: DbTransaction, method: OrderRow["paymentMethod"]) {

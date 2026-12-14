@@ -39,8 +39,8 @@ export const variantSchema = z
     optionLabel: optionalText,
     retailPrice: integer,
     price: integer,
-    /** Null means the buying cost is unknown; it is never treated as zero. */
-    costPrice: integer.nullable().default(null),
+    /** Required: a sale must never freeze an unknown buying cost. */
+    costPrice: integer,
     stockQuantity: integer,
     expectedStock: integer.optional(),
     barcode: optionalText,

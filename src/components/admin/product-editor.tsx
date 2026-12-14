@@ -34,18 +34,25 @@ import { Combobox } from "./combobox";
 import type { Choices } from "./entity-editor";
 import { PageHeader, Panel } from "./ui";
 import { storeConfig } from "../../../store.config";
-const blankVariant = () => ({
+/** The editor keeps a blank cost as null so an untouched field cannot save as zero. */
+type DraftVariant = Omit<ProductInput["variants"][number], "costPrice"> & {
+  costPrice: number | null;
+};
+export type DraftProduct = Omit<ProductInput, "variants"> & {
+  variants: DraftVariant[];
+};
+const blankVariant = (): DraftVariant => ({
   sku: "",
   optionLabel: "",
   retailPrice: 0,
   price: 0,
-  costPrice: null as number | null,
+  costPrice: null,
   stockQuantity: 0,
-  barcode: null as string | null,
+  barcode: null,
   isDefault: false,
   isActive: true,
 });
-const empty: ProductInput = {
+const empty: DraftProduct = {
   name: "",
   slug: "",
   brandId: "",
@@ -122,10 +129,10 @@ export function ProductEditor({
   choices,
 }: {
   id?: string;
-  initial?: ProductInput;
+  initial?: DraftProduct;
   choices: Choices;
 }) {
-  const [data, setData] = useState(initial ?? empty);
+  const [data, setData] = useState<DraftProduct>(initial ?? empty);
   const [saved, setSaved] = useState(() => JSON.stringify(initial ?? empty));
   const [tab, setTab] = useState<Tab>("Basics");
   const [result, setResult] = useState<ActionResult>();
@@ -135,7 +142,7 @@ export function ProductEditor({
   useUnsavedGuard(dirty && !pending);
   const errors = result?.ok === false ? (result.errors ?? {}) : {};
   const errorTabs = new Set(Object.keys(errors).map(tabOf));
-  function set<K extends keyof ProductInput>(key: K, value: ProductInput[K]) {
+  function set<K extends keyof DraftProduct>(key: K, value: DraftProduct[K]) {
     setData((d) => ({
       ...d,
       [key]: value,
@@ -170,7 +177,7 @@ export function ProductEditor({
     rows.splice(to, 0, rows.splice(from, 1)[0]);
     set("images", rows);
   }
-  function save(overrides: Partial<ProductInput> = {}) {
+  function save(overrides: Partial<DraftProduct> = {}) {
     const payload = { ...data, ...overrides };
     setData(payload);
     start(async () => {
@@ -576,7 +583,8 @@ export function ProductEditor({
                               min={0}
                               step={1}
                               value={v.costPrice ?? ""}
-                              placeholder="Unknown"
+                              placeholder="Required"
+                              required
                               onChange={(e) => variant(i, "costPrice", e.target.value === "" ? null : Number(e.target.value))}
                               aria-invalid={Boolean(err("costPrice"))}
                             />
@@ -584,7 +592,7 @@ export function ProductEditor({
                           <FieldError error={err("costPrice")} />
                           <small className={v.costPrice !== null && v.price < v.costPrice ? "admin-error-text" : "admin-hint"}>
                             {v.costPrice === null
-                              ? "Cost unknown — this option's margin will be unknown."
+                              ? "Enter the buying cost — an option cannot be saved without it."
                               : `${formatMoney(v.price - v.costPrice)} margin${v.price > 0 ? ` · ${Math.round(((v.price - v.costPrice) / v.price) * 100)}%` : ""}`}
                           </small>
                         </label>

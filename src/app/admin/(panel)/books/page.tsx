@@ -294,29 +294,10 @@ export default async function BooksPage({
               </dd>
             </div>
             <div>
-              <dt>Units with a cost</dt>
-              <dd>{stock.unitsWithKnownCost.toLocaleString("en-GB")}</dd>
-            </div>
-            <div>
-              <dt>Units without a cost</dt>
-              <dd>
-                {stock.unitsWithUnknownCost ? (
-                  <Tag tone="warn">{stock.unitsWithUnknownCost.toLocaleString("en-GB")} unknown</Tag>
-                ) : (
-                  "None"
-                )}
-              </dd>
+              <dt>Units in stock</dt>
+              <dd>{stock.units.toLocaleString("en-GB")}</dd>
             </div>
           </dl>
-          {stock.unitsWithUnknownCost ? (
-            <div className="admin-callout" data-tone="warn">
-              <p>
-                {stock.unitsWithUnknownCost.toLocaleString("en-GB")} in-stock units have no cost price, so their value
-                is missing from the figure above. They are not valued at zero.{" "}
-                <Link href="/admin/products">Enter their costs</Link>.
-              </p>
-            </div>
-          ) : null}
         </Panel>
       </div>
 

@@ -248,24 +248,29 @@ test("cancelling before delivery posts nothing", async () => {
   assert.equal((await rowsFor(order.id)).length, 0);
 });
 
-test("unknown cost stays unknown: only the known line is costed, and a fully unknown order posts no COGS", async () => {
-  const mixed = await pendingOrder("cod", [
-    { variantId: KNOWN, quantity: 2 },
+test("confirmation refuses an option with no cost and freezes nothing", async () => {
+  const order = await pendingOrder("cod", [
+    { variantId: KNOWN, quantity: 1 },
     { variantId: UNKNOWN, quantity: 1 },
   ]);
-  await deliver(mixed.id);
-  const mixedCogs = (await rowsFor(mixed.id)).filter((row) => row.kind === "cogs");
-  assert.equal(mixedCogs.length, 1);
-  assert.equal(mixedCogs[0].amount, 12_000);
-  const mixedItems = await database.db.select().from(orderItems).where(eq(orderItems.orderId, mixed.id));
-  assert.deepEqual(
-    mixedItems.map((item) => item.costPrice).sort((a, b) => (a ?? -1) - (b ?? -1)),
-    [null, 6_000],
+  const before = await stockOf(KNOWN);
+
+  await assert.rejects(
+    helpers.transitionOrder(order.id, "confirmed", actor),
+    /has no purchase cost/,
   );
 
-  const unknown = await pendingOrder("cod", [{ variantId: UNKNOWN, quantity: 1 }]);
-  await deliver(unknown.id);
-  assert.equal((await rowsFor(unknown.id)).filter((row) => row.kind === "cogs").length, 0);
+  const items = await database.db
+    .select()
+    .from(orderItems)
+    .where(eq(orderItems.orderId, order.id));
+  assert.ok(items.every((item) => item.costPrice === null));
+  assert.equal(await stockOf(KNOWN), before);
+  const [savedOrder] = await database.db
+    .select()
+    .from(orders)
+    .where(eq(orders.id, order.id));
+  assert.equal(savedOrder.status, "pending");
 });
 
 test("switching the feature off leaves the order pipeline and costs exactly as before", async () => {
@@ -282,18 +287,18 @@ test("switching the feature off leaves the order pipeline and costs exactly as b
   }
 });
 
-test("the ledger reports the delivered sale as collected and the unknown line as unknown cost", async () => {
-  const order = await pendingOrder("cod", [
-    { variantId: KNOWN, quantity: 1 },
-    { variantId: UNKNOWN, quantity: 1 },
-  ]);
+test("the ledger reports the delivered sale as collected and every frozen line as cost", async () => {
+  const order = await pendingOrder("cod", [{ variantId: KNOWN, quantity: 2 }]);
   await deliver(order.id);
   const today = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Dhaka" });
   const totals = await ledger.getPeriodTotals({ from: today, to: today });
   assert.equal(totals.collected, order.total);
-  assert.equal(totals.cogs, 6_000);
-  const items = await database.db.select().from(orderItems).where(eq(orderItems.orderId, order.id));
-  assert.equal(items.filter((item) => item.costPrice === null).length, 1);
+  assert.equal(totals.cogs, 12_000);
+  const items = await database.db
+    .select()
+    .from(orderItems)
+    .where(eq(orderItems.orderId, order.id));
+  assert.ok(items.every((item) => item.costPrice === 6_000));
   const stock = await ledger.getStockAtCost();
-  assert.ok(stock.unitsWithUnknownCost >= 1);
+  assert.ok(stock.units >= 2);
 });

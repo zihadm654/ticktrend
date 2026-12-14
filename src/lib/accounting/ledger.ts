@@ -84,8 +84,7 @@ export type PeriodTotals = {
 
 export type StockAtCost = {
   value: number;
-  unitsWithKnownCost: number;
-  unitsWithUnknownCost: number;
+  units: number;
 };
 
 function periodRange(period: LedgerPeriod) {
@@ -438,15 +437,10 @@ export async function getStockAtCost(): Promise<StockAtCost> {
   const [row] = await db
     .select({
       value: sql<string>`coalesce(sum(${productVariants.costPrice}::bigint * ${productVariants.stockQuantity}), 0)::bigint`,
-      known: sql<string>`coalesce(sum(${productVariants.stockQuantity}) filter (where ${productVariants.costPrice} is not null), 0)::bigint`,
-      unknown: sql<string>`coalesce(sum(${productVariants.stockQuantity}) filter (where ${productVariants.costPrice} is null), 0)::bigint`,
+      units: sql<string>`coalesce(sum(${productVariants.stockQuantity}), 0)::bigint`,
     })
     .from(productVariants);
-  return {
-    value: wholeTaka(row?.value),
-    unitsWithKnownCost: wholeTaka(row?.known),
-    unitsWithUnknownCost: wholeTaka(row?.unknown),
-  };
+  return { value: wholeTaka(row?.value), units: wholeTaka(row?.units) };
 }
 
 export type UnknownCostCoverage = {
