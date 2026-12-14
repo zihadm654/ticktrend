@@ -42,11 +42,11 @@ export function ReconcileOrders({
 
   return (
     <div className="admin-callout" data-tone="bad">
+      <h2 className="admin-strong">
+        {orders} delivered {orders === 1 ? "order" : "orders"} worth {formatMoney(total)} after go-live are not in the
+        books.
+      </h2>
       <p>
-        <strong>
-          {orders} delivered {orders === 1 ? "order" : "orders"} worth {formatMoney(total)} after go-live are not in
-          the books.
-        </strong>{" "}
         This usually means they were delivered before the books started or while accounting was off. Their sales, costs
         and returns will keep missing until you repair them.
       </p>

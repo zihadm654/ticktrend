@@ -187,8 +187,8 @@ export default async function BooksPage({
             </strong>{" "}
             across {unknownCost.orders} {unknownCost.orders === 1 ? "order" : "orders"}. Their cost is missing from the
             figure above, so trading profit is higher than the truth. A cost price set on a variant now applies to
-            watches confirmed from then on; it never rewrites a past line, so this gap stays until those lines are
-            corrected at the source.
+            watches confirmed from then on; it never rewrites a past line, so this gap stays in the period it belongs
+            to.
           </p>
         </div>
       ) : null}
