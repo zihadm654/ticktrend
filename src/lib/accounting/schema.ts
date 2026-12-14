@@ -59,8 +59,16 @@ export type ExpenseInput = z.infer<typeof expenseInputSchema>;
 export const expenseCategoryInputSchema = z.object({
   name: z.string().trim().min(1).max(80),
   isActive: z.boolean().optional(),
+  isOverhead: z.boolean().optional(),
 });
 export type ExpenseCategoryInput = z.infer<typeof expenseCategoryInputSchema>;
+
+export const costCorrectionInputSchema = z.object({
+  lineId: id,
+  costPrice: z.int().min(0).max(2_147_483_647),
+  note: z.string().trim().max(500).optional(),
+});
+export type CostCorrectionInput = z.infer<typeof costCorrectionInputSchema>;
 
 export const idListSchema = z.array(id).min(1).max(200);
 

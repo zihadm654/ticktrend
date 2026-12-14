@@ -8,6 +8,7 @@ import { requireAdmin } from "@/lib/admin/session";
 import { EmptyState, PageHeader, Panel, Tag } from "@/components/admin/ui";
 import { BooksSetup, GoLiveDateForm } from "@/components/admin/books-setup";
 import { ReconcileOrders } from "@/components/admin/books-reconcile";
+import { CostCorrections } from "@/components/admin/cost-corrections";
 import { isAccountingEnabled } from "@/lib/accounting/availability";
 import {
   getAccountBalances,
@@ -22,7 +23,7 @@ import { getProductMargins } from "@/lib/accounting/margin-report";
 import { ACCOUNT_KIND_LABELS, KIND_LABELS, signedAmount } from "@/lib/accounting/kinds";
 import { parsePeriodParams } from "@/lib/accounting/period";
 import { getGoLiveDate } from "@/lib/accounting/settings";
-import { getUnreconciledSummary } from "@/lib/accounting/orders";
+import { getUnreconciledSummary, listCostCorrections } from "@/lib/accounting/orders";
 import { ADMIN_TIME_ZONE, formatDate } from "@/lib/admin/format";
 import { formatMoney } from "@/lib/money";
 
@@ -92,18 +93,29 @@ export default async function BooksPage({
   const params = await searchParams;
   const period = parsePeriodParams(params.from, params.to);
   const today = new Date().toLocaleDateString("en-CA", { timeZone: ADMIN_TIME_ZONE });
-  const [totals, balances, stock, lifetimeProfit, holderShares, recent, unknownCost, unreconciled, productMargins] =
-    await Promise.all([
-      getPeriodTotals(period),
-      getAccountBalances(period),
-      getStockAtCost(),
-      getLifetimeProfit(),
-      listHolderShares(),
-      listEntries({ period, limit: 25 }),
-      getUnknownCostCoverage(period),
-      getUnreconciledSummary(),
-      getProductMargins(period),
-    ]);
+  const [
+    totals,
+    balances,
+    stock,
+    lifetimeProfit,
+    holderShares,
+    recent,
+    unknownCost,
+    unreconciled,
+    productMargins,
+    costCorrections,
+  ] = await Promise.all([
+    getPeriodTotals(period),
+    getAccountBalances(period),
+    getStockAtCost(),
+    getLifetimeProfit(),
+    listHolderShares(),
+    listEntries({ period, limit: 25 }),
+    getUnknownCostCoverage(period),
+    getUnreconciledSummary(),
+    getProductMargins(period),
+    listCostCorrections(),
+  ]);
   const goLiveLabel = day(goLive);
   const totalCash = balances.reduce((total, account) => total + account.balance, 0);
   const periodCashMovement = balances.reduce((total, account) => total + (account.periodMovement ?? 0), 0);
@@ -155,6 +167,17 @@ export default async function BooksPage({
 
       {unreconciled.orders ? (
         <ReconcileOrders orders={unreconciled.orders} total={unreconciled.total} from={goLive} to={today} />
+      ) : null}
+
+      {costCorrections.length ? (
+        <Panel
+          id="cost-corrections"
+          title="Cost correction required"
+          description="These delivered lines have no frozen cost. Enter the real buying cost once for each line; the missing cost of goods is posted at the delivery date and the timeline records the change."
+          actions={<Tag tone="warn">{costCorrections.length} lines</Tag>}
+        >
+          <CostCorrections rows={costCorrections} />
+        </Panel>
       ) : null}
 
       <div className="admin-kpis">

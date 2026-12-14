@@ -10,6 +10,7 @@ import {
   customers,
   ledgerEntries,
   moneyAccounts,
+  orderEvents,
   orderItems,
   orders,
   productVariants,
@@ -25,6 +26,7 @@ import { storeConfig } from "../store.config";
  */
 let database: typeof import("../src/db");
 let ledger: typeof import("../src/lib/accounting/ledger");
+let accountingOrders: typeof import("../src/lib/accounting/orders");
 let helpers: typeof import("../src/lib/orders/transitions");
 const project = process.cwd();
 let temporary: string;
@@ -44,6 +46,7 @@ before(async () => {
   Object.assign(process.env, { NODE_ENV: "test" });
   database = await import("../src/db");
   ledger = await import("../src/lib/accounting/ledger");
+  accountingOrders = await import("../src/lib/accounting/orders");
   helpers = await import("../src/lib/orders/transitions");
   await migrate(database.db, { migrationsFolder: join(project, "src/db/migrations") });
 
@@ -301,4 +304,88 @@ test("the ledger reports the delivered sale as collected and every frozen line a
   assert.ok(items.every((item) => item.costPrice === 6_000));
   const stock = await ledger.getStockAtCost();
   assert.ok(stock.units >= 2);
+});
+
+async function legacyDeliveredLine(deliveredAt: string) {
+  const order = await pendingOrder("cod", [{ variantId: KNOWN, quantity: 2 }]);
+  await database.db
+    .update(orders)
+    .set({ status: "delivered" })
+    .where(eq(orders.id, order.id));
+  await database.db.insert(orderEvents).values({
+    orderId: order.id,
+    type: "status_change",
+    fromStatus: "shipped",
+    toStatus: "delivered",
+    actor: actor.actor,
+    createdAt: new Date(deliveredAt),
+    updatedAt: new Date(deliveredAt),
+  });
+  const [line] = await database.db
+    .select()
+    .from(orderItems)
+    .where(eq(orderItems.orderId, order.id));
+  return { order, line };
+}
+
+test("historical correction updates the line, posts COGS at the delivery date and cannot run twice", async () => {
+  const { order, line } = await legacyDeliveredLine("2020-06-01T10:00:00Z");
+  const queue = await accountingOrders.listCostCorrections();
+  assert.equal(queue.length, 1);
+  assert.equal(queue[0].lineId, line.id);
+  assert.equal(queue[0].deliveredAt, "2020-06-01");
+
+  const result = await accountingOrders.correctLineCost({
+    lineId: line.id,
+    costPrice: 5_000,
+    note: "Invoice found in the paper file.",
+    actor: "fixture-admin",
+  });
+  assert.equal(result.orderId, order.id);
+
+  const [corrected] = await database.db
+    .select()
+    .from(orderItems)
+    .where(eq(orderItems.id, line.id));
+  assert.equal(corrected.costPrice, 5_000);
+  const cogs = (await rowsFor(order.id)).filter((row) => row.kind === "cogs");
+  assert.equal(cogs.length, 1);
+  assert.equal(cogs[0].amount, 10_000);
+  assert.equal(cogs[0].occurredAt, "2020-06-01");
+  assert.equal(cogs[0].note, `Cost correction for ${order.orderNumber}`);
+
+  const audit = await database.db
+    .select()
+    .from(orderEvents)
+    .where(eq(orderEvents.orderId, order.id));
+  const system = audit.find((event) => event.type === "system");
+  assert.match(system?.message ?? "", /none → 5000 per unit/);
+  assert.match(system?.message ?? "", /Invoice found in the paper file/);
+  assert.equal(system?.actor, "fixture-admin");
+
+  await assert.rejects(
+    accountingOrders.correctLineCost({
+      lineId: line.id,
+      costPrice: 6_000,
+      actor: "fixture-admin",
+    }),
+    /already has a frozen cost/,
+  );
+  assert.equal((await rowsFor(order.id)).filter((row) => row.kind === "cogs").length, 1);
+  assert.equal((await accountingOrders.listCostCorrections()).length, 0);
+});
+
+test("a pre-go-live correction updates the line without posting a ledger entry", async () => {
+  await database.db.delete(settings);
+  await database.db.insert(settings).values({ key: GO_LIVE_SETTING_KEY, value: "2021-01-01" });
+  const { order, line } = await legacyDeliveredLine("2020-06-01T10:00:00Z");
+
+  const result = await accountingOrders.correctLineCost({
+    lineId: line.id,
+    costPrice: 4_000,
+    actor: "fixture-admin",
+  });
+
+  assert.equal(result.ledgerEntryId, null);
+  assert.equal((await rowsFor(order.id)).length, 0);
 });

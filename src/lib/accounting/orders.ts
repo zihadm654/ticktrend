@@ -1,4 +1,4 @@
-import { and, eq, inArray, isNull, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNull, sql } from "drizzle-orm";
 import { db, type DbExecutor, type DbTransaction } from "@/db";
 import {
   ledgerEntries,
@@ -237,11 +237,16 @@ export async function postOrderReturned(
     saleReturns += 1;
   }
   if (cost && !(await hasLiveEntry(tx, order.id, "cogs_return"))) {
+    // A corrected historical line adds its own COGS row, so reverse every live
+    // COGS entry in one return rather than only the first.
+    const costTotal = originals
+      .filter((entry) => entry.kind === "cogs")
+      .reduce((total, entry) => total + entry.amount, 0);
     await postEntryInTransaction(tx, {
       occurredAt: date,
       kind: "cogs_return",
       direction: "in",
-      amount: cost.amount,
+      amount: costTotal,
       moneyAccountId: cost.moneyAccountId,
       orderId: order.id,
       note: `Return of ${order.orderNumber}`,
@@ -400,4 +405,155 @@ export async function reconcileOrderBooksInTransaction(
     if (returnRows > 0) result.returns += 1;
   }
   return result;
+}
+
+export type CostCorrectionRow = {
+  lineId: string;
+  orderId: string;
+  orderNumber: string;
+  customerName: string;
+  deliveredAt: string;
+  productName: string;
+  variantLabel: string;
+  quantity: number;
+  unitPrice: number;
+  lineTotal: number;
+  /** The option's current cost, offered as a starting point only. */
+  suggestedCost: number | null;
+};
+
+/**
+ * Delivered lines whose frozen cost is missing. This is a correction queue, not
+ * an unknown margin: a new order can no longer freeze a null cost.
+ */
+export async function listCostCorrections(): Promise<CostCorrectionRow[]> {
+  assertAccountingEnabled();
+  const rows = await db
+    .select({
+      lineId: orderItems.id,
+      orderId: orders.id,
+      orderNumber: orders.orderNumber,
+      customerName: orders.customerName,
+      deliveredAt: sql<string>`min((${orderEvents.createdAt} at time zone ${DHAKA})::date)::text`,
+      productName: orderItems.productName,
+      variantLabel: orderItems.variantLabel,
+      quantity: orderItems.quantity,
+      unitPrice: orderItems.unitPrice,
+      lineTotal: orderItems.lineTotal,
+      suggestedCost: productVariants.costPrice,
+    })
+    .from(orderItems)
+    .innerJoin(orders, eq(orderItems.orderId, orders.id))
+    .innerJoin(
+      orderEvents,
+      and(
+        eq(orderEvents.orderId, orders.id),
+        eq(orderEvents.type, "status_change"),
+        eq(orderEvents.toStatus, "delivered"),
+      ),
+    )
+    .leftJoin(productVariants, eq(orderItems.variantId, productVariants.id))
+    .where(and(eq(orders.status, "delivered"), isNull(orderItems.costPrice)))
+    .groupBy(orderItems.id, orders.id, productVariants.id)
+    .orderBy(asc(orders.orderNumber), asc(orderItems.id));
+  return rows.map((row) => ({
+    ...row,
+    quantity: Number(row.quantity),
+    unitPrice: Number(row.unitPrice),
+    lineTotal: Number(row.lineTotal),
+    suggestedCost: row.suggestedCost === null ? null : Number(row.suggestedCost),
+  }));
+}
+
+export type CostCorrectionResult = {
+  orderId: string;
+  ledgerEntryId: string | null;
+};
+
+/**
+ * Correct one historical delivered line. The line is updated once, the missing
+ * COGS is posted at the delivery date (never before go-live), and an order event
+ * records the old and new cost and the actor. No automatic backfill exists.
+ */
+export async function correctLineCost(input: {
+  lineId: string;
+  costPrice: number;
+  note?: string;
+  actor: string;
+}): Promise<CostCorrectionResult> {
+  assertAccountingEnabled();
+  if (!input.actor.trim()) throw new Error("A correction needs an actor.");
+  return db.transaction(async (tx) => {
+    const [item] = await tx
+      .select({
+        id: orderItems.id,
+        orderId: orderItems.orderId,
+        quantity: orderItems.quantity,
+        productName: orderItems.productName,
+        variantLabel: orderItems.variantLabel,
+        costPrice: orderItems.costPrice,
+        orderNumber: orders.orderNumber,
+        paymentMethod: orders.paymentMethod,
+        status: orders.status,
+      })
+      .from(orderItems)
+      .innerJoin(orders, eq(orderItems.orderId, orders.id))
+      .where(eq(orderItems.id, input.lineId))
+      .for("update");
+    if (!item) throw new Error("Order line not found.");
+    if (item.status !== "delivered")
+      throw new Error("Only delivered order lines can be corrected.");
+    if (item.costPrice !== null)
+      throw new Error("This line already has a frozen cost; it cannot be corrected again.");
+
+    const [delivery] = await tx
+      .select({ createdAt: orderEvents.createdAt })
+      .from(orderEvents)
+      .where(
+        and(
+          eq(orderEvents.orderId, item.orderId),
+          eq(orderEvents.type, "status_change"),
+          eq(orderEvents.toStatus, "delivered"),
+        ),
+      )
+      .orderBy(desc(orderEvents.createdAt))
+      .limit(1);
+    if (!delivery) throw new Error("The delivery date is missing for this order.");
+    const date = entryDate(delivery.createdAt);
+
+    const [updated] = await tx
+      .update(orderItems)
+      .set({ costPrice: input.costPrice, updatedAt: new Date() })
+      .where(and(eq(orderItems.id, item.id), isNull(orderItems.costPrice)))
+      .returning({ id: orderItems.id });
+    if (!updated) throw new Error("This line was already corrected.");
+
+    const amount = input.costPrice * item.quantity;
+    if (!Number.isSafeInteger(amount) || amount > 2_147_483_647)
+      throw new Error("The corrected cost is too large to post.");
+    const goLive = await getGoLiveDate(tx);
+    let ledgerEntryId: string | null = null;
+    if (goLive && date >= goLive && amount > 0) {
+      const account = await accountFor(tx, item.paymentMethod);
+      const entry = await postEntryInTransaction(tx, {
+        occurredAt: date,
+        kind: "cogs",
+        direction: "out",
+        amount,
+        moneyAccountId: account.id,
+        orderId: item.orderId,
+        note: `Cost correction for ${item.orderNumber}`,
+        actor: input.actor,
+      });
+      ledgerEntryId = entry.id;
+    }
+
+    await tx.insert(orderEvents).values({
+      orderId: item.orderId,
+      type: "system",
+      actor: input.actor,
+      message: `Cost corrected for ${item.productName} (${item.variantLabel}) × ${item.quantity}: none → ${input.costPrice} per unit.${input.note ? ` ${input.note}` : ""}`,
+    });
+    return { orderId: item.orderId, ledgerEntryId };
+  });
 }

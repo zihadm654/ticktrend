@@ -8,14 +8,14 @@ delivered before go-live updates without a ledger entry.
 
 **Blocked by:** 01
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Delivered lines with no frozen cost appear in an admin-only correction queue.
-- [ ] The queue shows the order, product, option, quantity and a suggested current cost.
-- [ ] Applying a correction updates that line and posts one cost-of-goods entry at the delivery date.
-- [ ] A pre-go-live line updates without posting a ledger entry.
-- [ ] An audit record names the order line, old cost, new cost, actor and note.
-- [ ] Re-applying a correction is refused and posts nothing.
-- [ ] A non-admin cannot run the correction.
-- [ ] The queue and correction form work at 360 px and desktop.
-- [ ] `pnpm lint`, `pnpm typecheck` and `pnpm test` pass.
+- [x] Delivered lines with no frozen cost appear in an admin-only correction queue.
+- [x] The queue shows the order, product, option, quantity and a suggested current cost.
+- [x] Applying a correction updates that line and posts one cost-of-goods entry at the delivery date.
+- [x] A pre-go-live line updates without posting a ledger entry.
+- [x] An audit record names the order line, old cost, new cost, actor and note.
+- [x] Re-applying a correction is refused and posts nothing.
+- [x] A non-admin cannot run the correction.
+- [x] The queue and correction form work at 360 px and desktop.
+- [x] `pnpm lint`, `pnpm typecheck` and `pnpm test` pass.

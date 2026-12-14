@@ -19,8 +19,13 @@ import {
 } from "./ledger";
 import { getGoLiveDate } from "./settings";
 import { recordProfitShare, shareEffectiveDate, todayInDhaka } from "./shares";
-import { getUnreconciledSummary, reconcileOrderBooksInTransaction } from "./orders";
 import {
+  correctLineCost,
+  getUnreconciledSummary,
+  reconcileOrderBooksInTransaction,
+} from "./orders";
+import {
+  costCorrectionInputSchema,
   distributionInputSchema,
   expenseCategoryInputSchema,
   expenseInputSchema,
@@ -50,7 +55,7 @@ function failure(error: unknown): ActionResult {
   return {
     ok: false,
     message:
-      /^(Entries cannot|Money account|No active|Add a money account|Holder|Expense category|Order not found|A \w+ entry cannot|Ledger entry|This entry|A reversal|The active holders|At least one holder|Active holders|Ownership|Every paid holder|Every existing holder|Some holders|Each money account|Each holder|The distribution|Each distribution|A distribution|The ledger already has entries|The books have already started|The books have not started|The go-live date cannot move)/.test(
+      /^(Entries cannot|Money account|No active|Add a money account|Holder|Expense category|Order not found|Order line not found|Only delivered order lines|This line already has a frozen cost|This line was already corrected|The delivery date is missing|The corrected cost is too large|A correction needs an actor|A \w+ entry cannot|Ledger entry|This entry|A reversal|The active holders|At least one holder|Active holders|Ownership|Every paid holder|Every existing holder|Some holders|Each money account|Each holder|The distribution|Each distribution|A distribution|The ledger already has entries|The books have already started|The books have not started|The go-live date cannot move)/.test(
         message,
       )
         ? message
@@ -99,6 +104,25 @@ export async function voidExpense(id: string): Promise<ActionResult> {
     await voidEntry(id, { actor: user.id });
     refresh();
     return { ok: true, message: "Expense voided. Both rows stay in the history." };
+  } catch (error) {
+    return failure(error);
+  }
+}
+
+export async function correctOrderCost(input: unknown): Promise<ActionResult> {
+  const user = await requireAdmin();
+  if (!isAccountingEnabled()) return disabled;
+  const parsed = costCorrectionInputSchema.safeParse(input);
+  if (!parsed.success) return validationFailure(parsed.error);
+  try {
+    const result = await correctLineCost({ ...parsed.data, actor: user.id });
+    revalidatePath("/admin/books");
+    revalidatePath(`/admin/orders/${result.orderId}`);
+    return {
+      ok: true,
+      message: "Cost corrected and the missing cost of goods posted at the delivery date.",
+      id: result.ledgerEntryId ?? undefined,
+    };
   } catch (error) {
     return failure(error);
   }
