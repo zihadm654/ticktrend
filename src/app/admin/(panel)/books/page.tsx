@@ -11,13 +11,14 @@ import { ReconcileOrders } from "@/components/admin/books-reconcile";
 import { isAccountingEnabled } from "@/lib/accounting/availability";
 import {
   getAccountBalances,
+  getLifetimeProfit,
   getPeriodTotals,
-  getRetainedProfit,
   getStockAtCost,
   getUnknownCostCoverage,
   listEntries,
   listHolderShares,
 } from "@/lib/accounting/ledger";
+import { getProductMargins } from "@/lib/accounting/margin-report";
 import { ACCOUNT_KIND_LABELS, KIND_LABELS, signedAmount } from "@/lib/accounting/kinds";
 import { parsePeriodParams } from "@/lib/accounting/period";
 import { getGoLiveDate } from "@/lib/accounting/settings";
@@ -91,16 +92,17 @@ export default async function BooksPage({
   const params = await searchParams;
   const period = parsePeriodParams(params.from, params.to);
   const today = new Date().toLocaleDateString("en-CA", { timeZone: ADMIN_TIME_ZONE });
-  const [totals, balances, stock, retainedProfit, holderShares, recent, unknownCost, unreconciled] =
+  const [totals, balances, stock, lifetimeProfit, holderShares, recent, unknownCost, unreconciled, productMargins] =
     await Promise.all([
       getPeriodTotals(period),
       getAccountBalances(period),
       getStockAtCost(),
-      getRetainedProfit(),
+      getLifetimeProfit(),
       listHolderShares(),
       listEntries({ period, limit: 25 }),
       getUnknownCostCoverage(period),
       getUnreconciledSummary(),
+      getProductMargins(period),
     ]);
   const goLiveLabel = day(goLive);
   const totalCash = balances.reduce((total, account) => total + account.balance, 0);
@@ -310,12 +312,109 @@ export default async function BooksPage({
             <div className="admin-callout" data-tone="warn">
               <p>
                 {stock.unitsWithUnknownCost.toLocaleString("en-GB")} in-stock units have no cost price, so their value
-                is missing from the figure above. They are not valued at zero.
+                is missing from the figure above. They are not valued at zero.{" "}
+                <Link href="/admin/products">Enter their costs</Link>.
               </p>
             </div>
           ) : null}
         </Panel>
       </div>
+
+      <Panel
+        title="Product margin"
+        description="From delivered order lines, not the ledger. Product margin is selling price minus frozen cost; it ignores delivery fees, discounts and shop expenses, so it explains what each watch earned before running costs."
+        actions={<Tag tone="info">Order-derived</Tag>}
+      >
+        {productMargins.rows.length ? (
+          <>
+            <div className="admin-table-card">
+              <table className="admin-table admin-table-cards">
+                <thead>
+                  <tr>
+                    <th>Product</th>
+                    <th>Options</th>
+                    <th>Units</th>
+                    <th>Sales</th>
+                    <th>Known cost</th>
+                    <th>Gross margin</th>
+                    <th>Unknown cost</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {productMargins.rows.map((row) => (
+                    <tr key={`${row.productName}-${row.variantLabel}`}>
+                      <td data-label="Product" className="admin-strong">
+                        {row.productName}
+                      </td>
+                      <td data-label="Options" className="admin-muted">
+                        {row.variantLabel}
+                      </td>
+                      <td data-label="Units">{row.units.toLocaleString("en-GB")}</td>
+                      <td data-label="Sales" className="admin-nowrap">
+                        {formatMoney(row.sales)}
+                      </td>
+                      <td data-label="Known cost" className="admin-nowrap">
+                        {formatMoney(row.knownCost)}
+                      </td>
+                      <td data-label="Gross margin" className="admin-strong admin-nowrap">
+                        {formatMoney(row.knownMargin)}
+                      </td>
+                      <td data-label="Unknown cost" className="admin-nowrap">
+                        {row.unknownUnits ? (
+                          <Tag tone="warn">{row.unknownUnits} unknown</Tag>
+                        ) : (
+                          <span className="admin-muted">None</span>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+                <tfoot>
+                  <tr>
+                    <td data-label="Product" className="admin-strong">
+                      Total
+                    </td>
+                    <td data-label="Options" className="admin-muted">
+                      All options
+                    </td>
+                    <td data-label="Units">{productMargins.totals.units.toLocaleString("en-GB")}</td>
+                    <td data-label="Sales" className="admin-nowrap">
+                      {formatMoney(productMargins.totals.sales)}
+                    </td>
+                    <td data-label="Known cost" className="admin-nowrap">
+                      {formatMoney(productMargins.totals.knownCost)}
+                    </td>
+                    <td data-label="Gross margin" className="admin-strong admin-nowrap">
+                      {formatMoney(productMargins.totals.knownMargin)}
+                    </td>
+                    <td data-label="Unknown cost" className="admin-nowrap">
+                      {productMargins.totals.unknownUnits ? (
+                        <Tag tone="warn">{productMargins.totals.unknownUnits} unknown</Tag>
+                      ) : (
+                        <span className="admin-muted">None</span>
+                      )}
+                    </td>
+                  </tr>
+                </tfoot>
+              </table>
+            </div>
+            {productMargins.totals.unknownUnits ? (
+              <div className="admin-callout" data-tone="warn">
+                <p>
+                  {productMargins.totals.unknownUnits.toLocaleString("en-GB")} delivered{" "}
+                  {productMargins.totals.unknownUnits === 1 ? "unit has" : "units have"} no frozen cost, so{" "}
+                  {formatMoney(productMargins.totals.unknownSales)} of sales are missing from the known margin above.
+                  They are not valued at zero. <Link href="/admin/products">Enter option costs</Link> for future orders.
+                </p>
+              </div>
+            ) : null}
+          </>
+        ) : (
+          <EmptyState icon={<ReceiptText size={22} />} title="No delivered orders in this period">
+            Product margin appears once an order is delivered, using the cost frozen when it was confirmed.
+          </EmptyState>
+        )}
+      </Panel>
 
       <Panel
         title="Retained profit and owners"
@@ -324,11 +423,25 @@ export default async function BooksPage({
       >
         <div className="admin-kpis compact">
           <div className="admin-kpi static">
+            <span className="admin-kpi-label">Lifetime trading profit</span>
+            <strong className="admin-kpi-value">{formatMoney(lifetimeProfit.tradingProfit)}</strong>
+            <span className="admin-kpi-hint">All-time collections − cost of goods − expenses</span>
+          </div>
+          <div className="admin-kpi static">
+            <span className="admin-kpi-label">Distributions paid</span>
+            <strong className="admin-kpi-value">{formatMoney(lifetimeProfit.distributions)}</strong>
+            <span className="admin-kpi-hint">Profit paid out to holders so far</span>
+          </div>
+          <div className="admin-kpi static" data-tone={lifetimeProfit.retainedProfit < 0 ? "bad" : undefined}>
             <span className="admin-kpi-label">Retained profit</span>
-            <strong className="admin-kpi-value">{formatMoney(retainedProfit)}</strong>
+            <strong className="admin-kpi-value">{formatMoney(lifetimeProfit.retainedProfit)}</strong>
             <span className="admin-kpi-hint">Computed from the ledger, never posted</span>
           </div>
         </div>
+        <p className="admin-muted">
+          Holder amounts below use each holder&apos;s <strong>current</strong> profit share. A statement keeps the share
+          that was in force at its period end, so a later share change never rewrites a past statement.
+        </p>
         {holderShares.length ? (
           <div className="admin-table-card">
             <table className="admin-table admin-table-cards">

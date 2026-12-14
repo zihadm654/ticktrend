@@ -222,6 +222,11 @@ test("one distribution writes a visible row per holder sharing one group id", as
   assert.equal(ownerPosition!.retainedProfit, 81_000);
   assert.equal(ownerPosition!.profitShareOfRetained, 56_700);
   assert.equal(partnerPosition!.profitShareOfRetained, 24_300);
+  assert.deepEqual(await ledger.getLifetimeProfit(), {
+    tradingProfit: 90_000,
+    distributions: 9_000,
+    retainedProfit: 81_000,
+  });
 });
 
 test("a holder's retained-profit share moves with profit but writes no entries", async () => {
@@ -255,6 +260,15 @@ test("distribution parts, duplicates and inactive holders are refused", async ()
   const first = await holder("First", 5_000, 5_000);
   const second = await holder("Second", 5_000, 5_000);
   const inactive = await holder("Former", 0, 0, false);
+
+  await ledger.postEntry({
+    occurredAt: "2026-05-01",
+    kind: "sale_collection",
+    direction: "in",
+    amount: 1_000,
+    moneyAccountId: CASH,
+    actor: "fixture-admin",
+  });
 
   const post = (allocations: { holderId: string; amount: number }[], total: number) =>
     ledger.postDistribution({ occurredAt: "2026-05-20", moneyAccountId: CASH, total, allocations, actor: "fixture-admin" });
@@ -309,4 +323,112 @@ test("holder and movement inputs are validated on the server, not only in the fo
     }).success,
     false,
   );
+});
+
+test("a distribution cannot pay out more than retained profit as of its date", async () => {
+  const owner = await holder("Owner", 10_000, 10_000);
+  await ledger.postEntry({
+    occurredAt: "2026-05-05",
+    kind: "sale_collection",
+    direction: "in",
+    amount: 5_000,
+    moneyAccountId: CASH,
+    actor: "fixture-admin",
+  });
+
+  const before = await database.db.select().from(ledgerEntries);
+  await assert.rejects(
+    ledger.postDistribution({
+      occurredAt: "2026-05-20",
+      moneyAccountId: CASH,
+      total: 5_001,
+      allocations: [{ holderId: owner.id, amount: 5_001 }],
+      actor: "fixture-admin",
+    }),
+    /available retained profit of .*5,000/,
+  );
+  assert.equal((await database.db.select().from(ledgerEntries)).length, before.length, "a refused distribution writes no rows");
+
+  const exact = await ledger.postDistribution({
+    occurredAt: "2026-05-20",
+    moneyAccountId: CASH,
+    total: 5_000,
+    allocations: [{ holderId: owner.id, amount: 5_000 }],
+    actor: "fixture-admin",
+  });
+  assert.equal(exact.entries.length, 1);
+  assert.equal(await ledger.getRetainedProfit("2026-05-20"), 0, "paying exactly the available profit leaves nothing");
+});
+
+test("a backdated distribution is judged against the profit available then", async () => {
+  const owner = await holder("Owner", 10_000, 10_000);
+  await ledger.postEntry({
+    occurredAt: "2026-05-05",
+    kind: "sale_collection",
+    direction: "in",
+    amount: 1_000,
+    moneyAccountId: CASH,
+    actor: "fixture-admin",
+  });
+  await ledger.postEntry({
+    occurredAt: "2026-05-25",
+    kind: "expense",
+    direction: "out",
+    amount: 500,
+    moneyAccountId: CASH,
+    actor: "fixture-admin",
+  });
+
+  await assert.rejects(
+    ledger.postDistribution({
+      occurredAt: "2026-05-20",
+      moneyAccountId: CASH,
+      total: 1_001,
+      allocations: [{ holderId: owner.id, amount: 1_001 }],
+      actor: "fixture-admin",
+    }),
+    /cannot exceed/,
+  );
+
+  const earlier = await ledger.postDistribution({
+    occurredAt: "2026-05-20",
+    moneyAccountId: CASH,
+    total: 1_000,
+    allocations: [{ holderId: owner.id, amount: 1_000 }],
+    actor: "fixture-admin",
+  });
+  assert.equal(earlier.entries.length, 1, "the later expense does not change what was available on 20 May");
+});
+
+test("a shop with no retained profit cannot distribute", async () => {
+  const owner = await holder("Owner", 10_000, 10_000);
+  await ledger.postEntry({
+    occurredAt: "2026-05-05",
+    kind: "sale_collection",
+    direction: "in",
+    amount: 1_000,
+    moneyAccountId: CASH,
+    actor: "fixture-admin",
+  });
+  await ledger.postEntry({
+    occurredAt: "2026-05-06",
+    kind: "expense",
+    direction: "out",
+    amount: 1_000,
+    moneyAccountId: CASH,
+    actor: "fixture-admin",
+  });
+
+  const before = await database.db.select().from(ledgerEntries);
+  await assert.rejects(
+    ledger.postDistribution({
+      occurredAt: "2026-05-20",
+      moneyAccountId: CASH,
+      total: 1,
+      allocations: [{ holderId: owner.id, amount: 1 }],
+      actor: "fixture-admin",
+    }),
+    /cannot exceed/,
+  );
+  assert.equal((await database.db.select().from(ledgerEntries)).length, before.length);
 });

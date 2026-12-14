@@ -8,6 +8,7 @@ import { requireAdmin } from "@/lib/admin/session";
 import { PageHeader, Panel, Tag } from "@/components/admin/ui";
 import { DistributionForm, HolderEditor } from "@/components/admin/holder-manager";
 import { isAccountingEnabled } from "@/lib/accounting/availability";
+import { getRetainedProfit } from "@/lib/accounting/ledger";
 import { getGoLiveDate } from "@/lib/accounting/settings";
 import { ADMIN_TIME_ZONE, formatDate } from "@/lib/admin/format";
 
@@ -21,12 +22,13 @@ export default async function HoldersPage() {
   const goLive = await getGoLiveDate();
   const today = new Date().toLocaleDateString("en-CA", { timeZone: ADMIN_TIME_ZONE });
 
-  const [holders, accounts] = await Promise.all([
+  const [holders, accounts, availableProfit] = await Promise.all([
     db.select().from(capitalHolders).orderBy(desc(capitalHolders.isActive), asc(capitalHolders.name)),
     db
       .select({ id: moneyAccounts.id, name: moneyAccounts.name, kind: moneyAccounts.kind, isActive: moneyAccounts.isActive })
       .from(moneyAccounts)
       .orderBy(asc(moneyAccounts.kind), asc(moneyAccounts.name)),
+    getRetainedProfit(),
   ]);
   const active = holders.filter((holder) => holder.isActive);
   const ownershipTotal = active.reduce((sum, holder) => sum + holder.ownershipBp, 0);
@@ -98,6 +100,7 @@ export default async function HoldersPage() {
             }))}
             accounts={accounts}
             today={today}
+            availableProfit={availableProfit}
           />
         </Panel>
       ) : (

@@ -8,7 +8,7 @@ than the retained profit as of the distribution date.
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** done
 
 - [ ] The books owner panel shows trading profit, distributions, retained profit and each holder's share.
 - [ ] The current split is labelled as using today's profit share.
@@ -21,3 +21,18 @@ than the retained profit as of the distribution date.
 - [ ] A zero or negative available profit cannot be distributed.
 - [ ] Existing statements keep using the share effective at their period end.
 - [ ] `pnpm lint`, `pnpm typecheck` and `pnpm test` pass.
+
+## Comments
+
+Landed with the product-margin work in `feat(accounting): product margin and guarded distributions`.
+
+- The books owner panel now shows lifetime trading profit, distributions paid and
+  retained profit beside each holder's current-share amount, labelled as using
+  today's share.
+- The distribution form shows available retained profit and offers an explicit
+  "Use available profit" action that fills and splits the total; every part stays
+  editable and the form never silently prefills or posts.
+- The ledger distribution function reads retained profit as of the distribution
+  date inside the same transaction and refuses a larger total, so a refused
+  distribution writes no rows and a backdated payment is judged against the
+  earlier figure.

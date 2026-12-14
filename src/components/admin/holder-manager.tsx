@@ -3,7 +3,7 @@ import { useState, useTransition, type FormEvent } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
-import { LoaderCircle, Plus, RefreshCw, Split, Trash2 } from "lucide-react";
+import { HandCoins, LoaderCircle, Plus, RefreshCw, Split, Trash2 } from "lucide-react";
 import { postDistribution, postHolderMovement, saveHolders } from "@/lib/accounting/actions";
 import { splitByProfitShare } from "@/lib/accounting/distribution";
 import type { ActionResult } from "@/lib/admin/schema";
@@ -302,10 +302,13 @@ export function DistributionForm({
   holders,
   accounts,
   today,
+  availableProfit,
 }: {
   holders: { id: string; name: string; profitShareBp: number }[];
   accounts: HolderAccount[];
   today: string;
+  /** Retained profit available today; the server re-checks it as of the chosen date. */
+  availableProfit: number;
 }) {
   const router = useRouter();
   const [date, setDate] = useState(today);
@@ -358,8 +361,26 @@ export function DistributionForm({
 
   if (!holders.length) return <p className="admin-muted">Add at least one active holder before paying a distribution.</p>;
 
+  const canUseAvailable = availableProfit > 0;
+
   return (
     <form className="admin-form" onSubmit={submit} noValidate>
+      <div className="admin-callout" data-tone={canUseAvailable ? "info" : "warn"}>
+        <p>
+          {canUseAvailable ? (
+            <>
+              <strong>{formatMoney(availableProfit)}</strong> of retained profit is available today. Use it as the
+              total, then adjust any part before saving. A distribution dated earlier is checked against the profit
+              available on that date.
+            </>
+          ) : (
+            <>
+              No retained profit is available to distribute today. Distributions pay out profit the shop has already
+              retained; they cannot create a loss.
+            </>
+          )}
+        </p>
+      </div>
       <div className="admin-form-grid">
         <label className="admin-field">
           <span>Date</span>
@@ -437,6 +458,14 @@ export function DistributionForm({
           {!balanced && total !== "" ? " — parts must add up to the total." : ""}
         </span>
         <span className="admin-inline">
+          <button
+            type="button"
+            className="admin-btn sm ghost"
+            disabled={pending || !canUseAvailable}
+            onClick={() => split(String(availableProfit))}
+          >
+            <HandCoins size={14} /> Use available profit
+          </button>
           <button type="button" className="admin-btn sm ghost" disabled={pending} onClick={() => split(total)}>
             <RefreshCw size={14} /> Re-split
           </button>

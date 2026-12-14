@@ -16,6 +16,7 @@ import {
 import { CONFIRMED_OR_LATER } from "@/lib/admin/revenue";
 import { createId } from "@/lib/id";
 import { ADMIN_TIME_ZONE } from "@/lib/admin/format";
+import { formatMoney } from "@/lib/money";
 import { assertAccountingEnabled } from "./availability";
 import { OPENING_CAPITAL_GROUP } from "./constants";
 import { profitShareOf } from "./distribution";
@@ -625,6 +626,14 @@ export async function postDistribution(input: {
 
   const groupId = createId();
   const entries = await db.transaction(async (tx) => {
+    // Read retained profit and write the parts in one transaction, so a
+    // concurrent write cannot make this check stale. A distribution may not
+    // pay out more profit than the shop had retained by this date.
+    const available = await retainedProfitUpTo(tx, occurredAt);
+    if (input.total > available)
+      throw new Error(
+        `The distribution cannot exceed the available retained profit of ${formatMoney(available)} on ${occurredAt}.`,
+      );
     const saved: (typeof ledgerEntries.$inferSelect)[] = [];
     for (const part of input.allocations) {
       if (part.amount === 0) continue;
@@ -652,12 +661,17 @@ export async function postDistribution(input: {
 
 /**
  * Cumulative trading profit minus distributions paid, never posted as a row.
- * Pass a date to stop the figure at a statement's end.
+ * Pass a date to stop the figure at a statement's end, and an executor to read
+ * the same figure inside a transaction.
  */
-export async function getRetainedProfit(to?: unknown): Promise<number> {
+export async function getRetainedProfit(to?: unknown, executor: DbExecutor = db): Promise<number> {
   assertAccountingEnabled();
   const end = to === undefined ? null : ledgerDate.parse(to);
-  const [row] = await db
+  return retainedProfitUpTo(executor, end);
+}
+
+async function retainedProfitUpTo(executor: DbExecutor, end: string | null): Promise<number> {
+  const [row] = await executor
     .select({ total: signedTotal })
     .from(ledgerEntries)
     .where(
@@ -667,6 +681,29 @@ export async function getRetainedProfit(to?: unknown): Promise<number> {
       ),
     );
   return wholeTaka(row?.total);
+}
+
+export type LifetimeProfit = {
+  /** All-time trading profit before distributions. */
+  tradingProfit: number;
+  /** All-time profit distributions, as a positive amount paid out. */
+  distributions: number;
+  /** Trading profit minus distributions. */
+  retainedProfit: number;
+};
+
+/** The all-time profit chain shown on the books and the holders page. */
+export async function getLifetimeProfit(executor: DbExecutor = db): Promise<LifetimeProfit> {
+  assertAccountingEnabled();
+  const rows = await executor
+    .select({ kind: ledgerEntries.kind, total: signedTotal })
+    .from(ledgerEntries)
+    .where(inArray(ledgerEntries.kind, [...PROFIT_KINDS, "profit_distribution"]))
+    .groupBy(ledgerEntries.kind);
+  const byKind = new Map(rows.map((row) => [row.kind, wholeTaka(row.total)]));
+  const tradingProfit = PROFIT_KINDS.reduce((total, kind) => total + (byKind.get(kind) ?? 0), 0);
+  const distributions = 0 - (byKind.get("profit_distribution") ?? 0);
+  return { tradingProfit, distributions, retainedProfit: tradingProfit - distributions };
 }
 
 export type HolderPosition = {
