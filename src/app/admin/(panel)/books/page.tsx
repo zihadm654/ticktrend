@@ -15,11 +15,10 @@ import {
   getLifetimeProfit,
   getPeriodTotals,
   getStockAtCost,
-  getUnknownCostCoverage,
   listEntries,
   listHolderShares,
 } from "@/lib/accounting/ledger";
-import { getProductMargins } from "@/lib/accounting/margin-report";
+import { getActualProfitReport } from "@/lib/accounting/margin-report";
 import { ACCOUNT_KIND_LABELS, KIND_LABELS, signedAmount } from "@/lib/accounting/kinds";
 import { parsePeriodParams } from "@/lib/accounting/period";
 import { getGoLiveDate } from "@/lib/accounting/settings";
@@ -100,9 +99,8 @@ export default async function BooksPage({
     lifetimeProfit,
     holderShares,
     recent,
-    unknownCost,
     unreconciled,
-    productMargins,
+    actualProfit,
     costCorrections,
   ] = await Promise.all([
     getPeriodTotals(period),
@@ -111,9 +109,8 @@ export default async function BooksPage({
     getLifetimeProfit(),
     listHolderShares(),
     listEntries({ period, limit: 25 }),
-    getUnknownCostCoverage(period),
     getUnreconciledSummary(),
-    getProductMargins(period),
+    getActualProfitReport(period),
     listCostCorrections(),
   ]);
   const goLiveLabel = day(goLive);
@@ -184,7 +181,12 @@ export default async function BooksPage({
         <div className="admin-kpi static" data-tone={totals.tradingProfit < 0 ? "bad" : undefined}>
           <span className="admin-kpi-label">Trading profit</span>
           <strong className="admin-kpi-value">{formatMoney(totals.tradingProfit)}</strong>
-          <span className="admin-kpi-hint">Collections − cost of goods − expenses</span>
+          <span className="admin-kpi-hint">Collections − cost of goods − expenses; owner shares use this</span>
+        </div>
+        <div className="admin-kpi static" data-tone={actualProfit.totals.actualProfit < 0 ? "bad" : undefined}>
+          <span className="admin-kpi-label">Actual profit</span>
+          <strong className="admin-kpi-value">{formatMoney(actualProfit.totals.actualProfit)}</strong>
+          <span className="admin-kpi-hint">Order-derived, after courier and overhead</span>
         </div>
         <div className="admin-kpi static">
           <span className="admin-kpi-label">Collected</span>
@@ -203,20 +205,6 @@ export default async function BooksPage({
         </div>
       </div>
 
-      {unknownCost.units > 0 ? (
-        <div className="admin-callout" data-tone="warn">
-          <p>
-            <strong>
-              Cost is unknown for {unknownCost.units} delivered {unknownCost.units === 1 ? "unit" : "units"} in this
-              period
-            </strong>{" "}
-            across {unknownCost.orders} {unknownCost.orders === 1 ? "order" : "orders"}. Their cost is missing from the
-            figure above, so trading profit is higher than the truth. A cost price set on a variant now applies to
-            watches confirmed from then on; it never rewrites a past line, so this gap stays in the period it belongs
-            to.
-          </p>
-        </div>
-      ) : null}
 
       <Panel
         title="Earned vs collected"
@@ -325,99 +313,195 @@ export default async function BooksPage({
       </div>
 
       <Panel
-        title="Product margin"
-        description="From delivered order lines, not the ledger. Product margin is selling price minus frozen cost; it ignores delivery fees, discounts and shop expenses, so it explains what each watch earned before running costs."
+        title="Actual profit"
+        description="Order-derived, not a ledger balance. What the customer paid, minus frozen purchase cost, the order's courier cost and a share of the delivery month's overhead. Owner shares still use trading profit."
         actions={<Tag tone="info">Order-derived</Tag>}
       >
-        {productMargins.rows.length ? (
-          <>
-            <div className="admin-table-card">
-              <table className="admin-table admin-table-cards">
-                <thead>
-                  <tr>
-                    <th>Product</th>
-                    <th>Options</th>
-                    <th>Units</th>
-                    <th>Sales</th>
-                    <th>Known cost</th>
-                    <th>Gross margin</th>
-                    <th>Unknown cost</th>
+        {actualProfit.rows.length ? (
+          <div className="admin-table-card">
+            <table className="admin-table admin-table-cards">
+              <thead>
+                <tr>
+                  <th>Product</th>
+                  <th>Options</th>
+                  <th>Units</th>
+                  <th>Product sales</th>
+                  <th>Purchase cost</th>
+                  <th>Delivery net</th>
+                  <th>Overhead</th>
+                  <th>Actual profit</th>
+                  <th>Actual unit cost</th>
+                </tr>
+              </thead>
+              <tbody>
+                {actualProfit.rows.map((row) => (
+                  <tr key={`${row.productName}-${row.variantLabel}`}>
+                    <td data-label="Product" className="admin-strong">
+                      {row.productName}
+                    </td>
+                    <td data-label="Options" className="admin-muted">
+                      {row.variantLabel}
+                    </td>
+                    <td data-label="Units">{row.units.toLocaleString("en-GB")}</td>
+                    <td data-label="Product sales" className="admin-nowrap">
+                      {formatMoney(row.productSales)}
+                    </td>
+                    <td data-label="Purchase cost" className="admin-nowrap">
+                      {formatMoney(row.productCost)}
+                    </td>
+                    <td data-label="Delivery net" className="admin-nowrap">
+                      {formatMoney(row.deliveryNet)}
+                    </td>
+                    <td data-label="Overhead" className="admin-nowrap">
+                      {formatMoney(row.overhead)}
+                    </td>
+                    <td data-label="Actual profit" className="admin-strong admin-nowrap">
+                      {formatMoney(row.actualProfit)}
+                    </td>
+                    <td data-label="Actual unit cost" className="admin-nowrap">
+                      {formatMoney(row.actualUnitCost)}
+                      <small className="admin-muted"> · {formatMoney(row.unitProfit)}/unit profit</small>
+                    </td>
                   </tr>
-                </thead>
-                <tbody>
-                  {productMargins.rows.map((row) => (
-                    <tr key={`${row.productName}-${row.variantLabel}`}>
-                      <td data-label="Product" className="admin-strong">
-                        {row.productName}
+                ))}
+              </tbody>
+              <tfoot>
+                <tr>
+                  <td data-label="Product" className="admin-strong">
+                    Total
+                  </td>
+                  <td data-label="Options" className="admin-muted">
+                    All options
+                  </td>
+                  <td data-label="Units">{actualProfit.totals.units.toLocaleString("en-GB")}</td>
+                  <td data-label="Product sales" className="admin-nowrap">
+                    {formatMoney(actualProfit.totals.productSales)}
+                  </td>
+                  <td data-label="Purchase cost" className="admin-nowrap">
+                    {formatMoney(actualProfit.totals.productCost)}
+                  </td>
+                  <td data-label="Delivery net" className="admin-nowrap">
+                    {formatMoney(actualProfit.totals.deliveryNet)}
+                  </td>
+                  <td data-label="Overhead" className="admin-nowrap">
+                    {formatMoney(actualProfit.totals.overhead)}
+                  </td>
+                  <td data-label="Actual profit" className="admin-strong admin-nowrap">
+                    {formatMoney(actualProfit.totals.actualProfit)}
+                  </td>
+                  <td data-label="Actual unit cost" className="admin-nowrap">
+                    {formatMoney(actualProfit.totals.actualUnitCost)}
+                    <small className="admin-muted"> · {formatMoney(actualProfit.totals.unitProfit)}/unit</small>
+                  </td>
+                </tr>
+              </tfoot>
+            </table>
+          </div>
+        ) : (
+          <EmptyState icon={<ReceiptText size={22} />} title="No costed delivered orders in this period">
+            Actual profit appears once a delivered order has every line costed. The overhead and delivery checks below
+            still show what the period recorded.
+          </EmptyState>
+        )}
+
+        {actualProfit.correctionOrders ? (
+          <div className="admin-callout" data-tone="warn">
+            <p>
+              {actualProfit.correctionOrders}{" "}
+              {actualProfit.correctionOrders === 1 ? "order is" : "orders are"} held back and{" "}
+              {actualProfit.correctionUnits} {actualProfit.correctionUnits === 1 ? "unit has" : "units have"} no frozen
+              cost. They are not valued at zero.{" "}
+              <Link href="#cost-corrections">Correct the cost</Link> before relying on this report.
+            </p>
+          </div>
+        ) : null}
+
+        <dl className="admin-config">
+          <div>
+            <dt>Overhead in this period</dt>
+            <dd>
+              <strong>{formatMoney(actualProfit.overheadMonths.reduce((sum, month) => sum + month.pool, 0))}</strong>
+            </dd>
+          </div>
+          <div>
+            <dt>Delivered units carrying overhead</dt>
+            <dd>
+              {actualProfit.overheadMonths
+                .reduce((sum, month) => sum + month.units, 0)
+                .toLocaleString("en-GB")}
+            </dd>
+          </div>
+          <div>
+            <dt>Unallocated overhead</dt>
+            <dd>
+              {actualProfit.overheadMonths.some((month) => month.unallocated) ? (
+                <Tag tone="warn">
+                  {formatMoney(actualProfit.overheadMonths.reduce((sum, month) => sum + month.unallocated, 0))}
+                </Tag>
+              ) : (
+                "None"
+              )}
+            </dd>
+          </div>
+          <div>
+            <dt>Delivery &amp; non-overhead expenses</dt>
+            <dd>{formatMoney(actualProfit.deliveryExpenses)}</dd>
+          </div>
+          <div>
+            <dt>Courier cost attributed to orders</dt>
+            <dd>{formatMoney(actualProfit.attributedCourier)}</dd>
+          </div>
+          <div>
+            <dt>Unattributed delivery cost</dt>
+            <dd>
+              <strong>{formatMoney(actualProfit.unattributedDelivery)}</strong>
+            </dd>
+          </div>
+        </dl>
+
+        {actualProfit.overheadMonths.some((month) => month.pool || month.units) ? (
+          <div className="admin-table-card">
+            <table className="admin-table admin-table-cards">
+              <thead>
+                <tr>
+                  <th>Delivery month</th>
+                  <th>Overhead pool</th>
+                  <th>Delivered units</th>
+                  <th>Per unit</th>
+                  <th>Unallocated</th>
+                </tr>
+              </thead>
+              <tbody>
+                {actualProfit.overheadMonths
+                  .filter((month) => month.pool || month.units)
+                  .map((month) => (
+                    <tr key={month.month}>
+                      <td data-label="Delivery month" className="admin-strong">
+                        {month.month}
                       </td>
-                      <td data-label="Options" className="admin-muted">
-                        {row.variantLabel}
-                      </td>
-                      <td data-label="Units">{row.units.toLocaleString("en-GB")}</td>
-                      <td data-label="Sales" className="admin-nowrap">
-                        {formatMoney(row.sales)}
-                      </td>
-                      <td data-label="Known cost" className="admin-nowrap">
-                        {formatMoney(row.knownCost)}
-                      </td>
-                      <td data-label="Gross margin" className="admin-strong admin-nowrap">
-                        {formatMoney(row.knownMargin)}
-                      </td>
-                      <td data-label="Unknown cost" className="admin-nowrap">
-                        {row.unknownUnits ? (
-                          <Tag tone="warn">{row.unknownUnits} unknown</Tag>
+                      <td data-label="Overhead pool">{formatMoney(month.pool)}</td>
+                      <td data-label="Delivered units">{month.units.toLocaleString("en-GB")}</td>
+                      <td data-label="Per unit">{formatMoney(month.perUnit)}</td>
+                      <td data-label="Unallocated">
+                        {month.unallocated ? (
+                          <Tag tone="warn">{formatMoney(month.unallocated)}</Tag>
                         ) : (
                           <span className="admin-muted">None</span>
                         )}
                       </td>
                     </tr>
                   ))}
-                </tbody>
-                <tfoot>
-                  <tr>
-                    <td data-label="Product" className="admin-strong">
-                      Total
-                    </td>
-                    <td data-label="Options" className="admin-muted">
-                      All options
-                    </td>
-                    <td data-label="Units">{productMargins.totals.units.toLocaleString("en-GB")}</td>
-                    <td data-label="Sales" className="admin-nowrap">
-                      {formatMoney(productMargins.totals.sales)}
-                    </td>
-                    <td data-label="Known cost" className="admin-nowrap">
-                      {formatMoney(productMargins.totals.knownCost)}
-                    </td>
-                    <td data-label="Gross margin" className="admin-strong admin-nowrap">
-                      {formatMoney(productMargins.totals.knownMargin)}
-                    </td>
-                    <td data-label="Unknown cost" className="admin-nowrap">
-                      {productMargins.totals.unknownUnits ? (
-                        <Tag tone="warn">{productMargins.totals.unknownUnits} unknown</Tag>
-                      ) : (
-                        <span className="admin-muted">None</span>
-                      )}
-                    </td>
-                  </tr>
-                </tfoot>
-              </table>
-            </div>
-            {productMargins.totals.unknownUnits ? (
-              <div className="admin-callout" data-tone="warn">
-                <p>
-                  {productMargins.totals.unknownUnits.toLocaleString("en-GB")} delivered{" "}
-                  {productMargins.totals.unknownUnits === 1 ? "unit has" : "units have"} no frozen cost, so{" "}
-                  {formatMoney(productMargins.totals.unknownSales)} of sales are missing from the known margin above.
-                  They are not valued at zero. <Link href="/admin/products">Enter option costs</Link> for future orders.
-                </p>
-              </div>
-            ) : null}
-          </>
-        ) : (
-          <EmptyState icon={<ReceiptText size={22} />} title="No delivered orders in this period">
-            Product margin appears once an order is delivered, using the cost frozen when it was confirmed.
-          </EmptyState>
-        )}
+              </tbody>
+            </table>
+          </div>
+        ) : null}
+
+        <p className="admin-muted">
+          Ledger trading profit is cash-based: it counts collections, cost of goods and expenses that actually moved.
+          Actual profit is order-derived and uses what each customer paid. The two differ because of cash timing,
+          unattributed delivery bills and expenses outside the period. Owner shares and distributions stay on trading
+          profit.
+        </p>
       </Panel>
 
       <Panel
