@@ -6,15 +6,28 @@ BEGIN
     RAISE EXCEPTION 'Cannot require product option costs: % product_variants rows still have no cost. Set every option cost in Admin > Products, then rerun pnpm db:migrate.', missing;
   END IF;
 END $$;--> statement-breakpoint
+-- A returned order already nets its sale and cost to zero, so its frozen cost
+-- has no financial effect. Fill it from the option so a deploy is never blocked
+-- by a returned line the old correction screen could not show. If the option was
+-- deleted, zero is the only value left and still nets to zero.
+UPDATE "order_items" AS oi
+SET "cost_price" = COALESCE(
+  (SELECT pv."cost_price" FROM "product_variants" AS pv WHERE pv."id" = oi."variant_id"),
+  0
+)
+FROM "orders" AS o
+WHERE o."id" = oi."order_id"
+  AND o."status" = 'returned'
+  AND oi."cost_price" IS NULL;--> statement-breakpoint
 DO $$
 DECLARE missing bigint;
 BEGIN
   SELECT count(*) INTO missing
   FROM "order_items" AS oi
   INNER JOIN "orders" AS o ON o."id" = oi."order_id"
-  WHERE oi."cost_price" IS NULL AND o."status" IN ('delivered', 'returned');
+  WHERE oi."cost_price" IS NULL AND o."status" = 'delivered';
   IF missing > 0 THEN
-    RAISE EXCEPTION 'Cannot require frozen order costs: % delivered or returned order_items rows still have no cost. Clear the cost correction queue in Admin > Books, then rerun pnpm db:migrate.', missing;
+    RAISE EXCEPTION 'Cannot require frozen order costs: % delivered order_items rows still have no cost. Clear the cost correction queue in Admin > Books, then rerun pnpm db:migrate.', missing;
   END IF;
 END $$;--> statement-breakpoint
 -- No unsold line belongs in the correction queue. Snapshot the option's current
@@ -26,7 +39,11 @@ SET "cost_price" = COALESCE(
   (SELECT pv."cost_price" FROM "product_variants" AS pv WHERE pv."id" = oi."variant_id"),
   0
 )
-WHERE oi."cost_price" IS NULL;--> statement-breakpoint
+WHERE oi."cost_price" IS NULL
+  AND EXISTS (
+    SELECT 1 FROM "orders" AS o
+    WHERE o."id" = oi."order_id" AND o."status" NOT IN ('delivered', 'returned')
+  );--> statement-breakpoint
 DO $$
 DECLARE missing bigint;
 BEGIN

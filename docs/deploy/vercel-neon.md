@@ -55,8 +55,8 @@ migrations.
 
 4. Click **Deploy**.
 
-On production deploys, the build runs `pnpm db:migrate`, then `pnpm db:seed`,
-then `pnpm build` (see `scripts/vercel-build.sh`). The seed runs every time
+On production deploys, the build runs first, then `pnpm db:migrate` and
+`pnpm db:seed` (see `scripts/vercel-build.sh`). The seed runs every time
 but only acts once: it creates your admin account and, unless you turned it
 off, the demo catalog. It never resets anything you change later.
 
@@ -113,30 +113,33 @@ To let visitors try the admin on their own private copy of the store, see
 
 ## Updating
 
-Pull changes from upstream into your fork. Each production deploy applies new
-migrations before it builds. Preview deploys (pull requests, Dependabot)
-never touch the database. If you give previews a `DATABASE_URL` at all, point
-it at a separate Neon branch.
+Pull changes from upstream into your fork. Each production deploy builds first,
+then applies new migrations. Preview deploys (pull requests, Dependabot) never
+touch the database. If you give previews a `DATABASE_URL` at all, point it at a
+separate Neon branch.
 
 ### Upgrading to required product costs
 
-The release that makes costs required must not be your first deploy of the
-cost-correction tools. Upgrade in two steps:
+Deploy the previous release that adds the correction queue first. In **Admin →
+Products**, give every option a purchase cost. In **Admin → Books**, clear every
+delivered row under **Cost correction required**.
 
-1. Deploy the previous release that adds the correction queue. In **Admin →
-   Products**, give every option a purchase cost. In **Admin → Books**, clear
-   every row under **Cost correction required**, including returned orders.
-2. Then deploy this release. Migration `0006` refuses to run while any option or
-   delivered/returned order line still lacks a cost, and its error names
-   `product_variants` or `order_items` so the failing table is obvious. Lines on
-   orders that have not been delivered are filled from the option cost; an unsold
-   line whose option was deleted gets zero. Delivered history is never backfilled
-   silently.
+Then deploy this release. Migration `0006` refuses to run while any option or
+delivered order line still lacks a cost, and its error names `product_variants`
+or `order_items` so the failing table is obvious. It fills the remaining rows
+automatically: a returned line gets its option's current cost (or zero if the
+option was deleted) because a return already nets its sale and cost to zero, and
+a pending, confirmed, packed, shipped or cancelled line gets its option cost.
+Delivered history is never backfilled silently.
 
-If the build fails on `db:migrate`, the deployed app is still the old one. Clear
-the named queue there, then redeploy. For local development use
-`pnpm db:generate` then `pnpm db:migrate`; `pnpm db:push` reports phantom diffs
-on an existing PGlite database.
+Because the build now runs before `db:migrate`, a failed migration fails the
+deploy without replacing the live app or committing any schema change. The
+migration runs after the build but before Vercel promotes the new app, so avoid
+taking orders during that short window: the previous release's checkout does not
+yet write the now-required order-line cost. Clear the named queue in the
+still-live admin, then redeploy. For local development use `pnpm db:generate`
+then `pnpm db:migrate`; `pnpm db:push` reports phantom diffs on an existing
+PGlite database.
 
 ## Troubleshooting
 

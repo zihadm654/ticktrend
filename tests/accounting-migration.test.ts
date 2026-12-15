@@ -111,8 +111,9 @@ before(async () => {
     actor: "fixture-admin",
   });
 
-  // Unsold lines: a pending order can still be confirmed with the option's cost,
-  // while a cancelled line whose option was deleted has nothing left to freeze.
+  // Unsold and returned lines: a pending order can still be confirmed with the
+  // option's cost, a cancelled line whose option was deleted has nothing left to
+  // freeze, and a returned line nets to zero in the books either way.
   await database.db.insert(orders).values([
     {
       id: "migration-pending",
@@ -142,6 +143,20 @@ before(async () => {
       paymentMethod: "cod",
       status: "cancelled",
     },
+    {
+      id: "migration-returned",
+      orderNumber: "MIGRATION-4",
+      customerId: "migration-customer",
+      customerName: "Fixture Customer",
+      customerPhone: "+8801712345678",
+      shippingAddress: { line1: "Fixture Road", area: "Test", city: "Dhaka", zone_id: zone.id },
+      deliveryZoneId: zone.id,
+      deliveryFee: 0,
+      subtotal: 1_000,
+      total: 1_000,
+      paymentMethod: "cod",
+      status: "returned",
+    },
   ]);
   await database.db.insert(orderItems).values([
     {
@@ -160,6 +175,17 @@ before(async () => {
       variantId: null,
       productName: "Deleted Watch",
       variantLabel: "Gone",
+      brandName: "Fixture House",
+      unitPrice: 1_000,
+      quantity: 1,
+      lineTotal: 1_000,
+      costPrice: sql`null`,
+    },
+    {
+      orderId: "migration-returned",
+      variantId: "migration-variant",
+      productName: "Fixture Watch",
+      variantLabel: "Default",
       brandName: "Fixture House",
       unitPrice: 1_000,
       quantity: 1,
@@ -185,23 +211,26 @@ test("the migration names uncosted delivered history before changing constraints
     .set({ costPrice: 600 })
     .where(eq(productVariants.id, "migration-variant"));
 
-  await assert.rejects(runMigration(), /delivered or returned order_items rows still have no cost/);
+  await assert.rejects(runMigration(), /delivered order_items rows still have no cost/);
 });
 
-test("after correction the migration requires both costs", async () => {
+test("after correction the migration requires both costs and fills returned and unsold lines", async () => {
   await database.db.execute(
     sql`UPDATE "order_items" SET "cost_price" = 600 WHERE "order_id" = 'migration-order'`,
   );
   await runMigration();
 
-  const unsold = await database.db
+  const backfilled = await database.db
     .select({ orderId: orderItems.orderId, costPrice: orderItems.costPrice })
     .from(orderItems)
-    .where(sql`${orderItems.orderId} IN ('migration-pending', 'migration-cancelled')`)
+    .where(
+      sql`${orderItems.orderId} IN ('migration-pending', 'migration-cancelled', 'migration-returned')`,
+    )
     .orderBy(orderItems.orderId);
-  assert.deepEqual(unsold, [
+  assert.deepEqual(backfilled, [
     { orderId: "migration-cancelled", costPrice: 0 },
     { orderId: "migration-pending", costPrice: 600 },
+    { orderId: "migration-returned", costPrice: 600 },
   ]);
 
   await assert.rejects(

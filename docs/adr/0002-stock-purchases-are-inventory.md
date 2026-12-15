@@ -20,7 +20,9 @@ sum and be tempted to "fix" it. This is the note that says: it is deliberate.
 - Profit depends on stock having a cost. Variants without a cost price produce
   unknown margin, not zero margin, and must be reported as such. (Amended: every
   option cost is now required, and legacy delivered lines awaiting a cost appear
-  in the explicit correction queue rather than being valued at zero.)
+  in the explicit correction queue rather than being valued at zero. Returned
+  and unsold legacy lines are filled from their option cost during the upgrade
+  because they never contribute profit.)
 - Stock value is tracked both as a balance (opening + purchases − COGS) and as
   the catalog's current cost × quantity. These can disagree when cost prices are
   edited after a purchase; the accounting section reports the ledger figure and

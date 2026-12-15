@@ -12,7 +12,7 @@ migrated. Seed and deploy notes explain the upgrade order.
 
 - [x] Product option cost is `NOT NULL` with a non-negative check.
 - [x] Order line frozen cost is `NOT NULL` with a non-negative check.
-- [x] The migration refuses to run while uncosted legacy rows remain and names the table.
+- [x] The migration refuses to run while an option or delivered line is uncosted, names the table, and fills returned and unsold lines from their option cost.
 - [x] The seed creates fully costed variants and order lines.
 - [x] Deploy notes tell an existing store to clear the correction queue before upgrading.
 - [x] `pnpm db:generate` and `pnpm db:migrate` are the documented path.

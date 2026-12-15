@@ -585,10 +585,12 @@ Order integration runs inside the status-change transaction: checkout snapshots
 the variant's cost, confirmation refreshes and freezes it onto every line;
 delivery posts `sale_collection` into the wallet matching the payment method plus
 a non-cash `cogs`; a return posts `sale_return` and `cogs_return`. A legacy
-delivered or returned line with no frozen cost appears in an explicit admin
-correction queue; a correction updates the line once, posts the missing COGS at
-its delivery date when that date is inside the books and the order is still
-delivered, and records an `order_events` audit row.
+delivered line with no frozen cost appears in an explicit admin correction queue;
+a correction updates the line once, posts the missing COGS at its delivery date
+when that date is inside the books, and records an `order_events` audit row. The
+required-cost migration fills a returned line from its option cost because the
+return already nets the sale and cost to zero, and fills unsold lines from their
+option cost; only delivered history waits for an explicit correction.
 **Accept:** every ledger report equals a direct sum of its ledger rows; the
 actual-profit report equals its order inputs, with line shares summing to the
 order and monthly overhead shares summing to the pool; earned counts

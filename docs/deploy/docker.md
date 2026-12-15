@@ -74,10 +74,13 @@ it never resets your admin account or catalog edits.
 
 The release that makes product costs required needs one preparatory deploy:
 upgrade to the version with **Admin → Books → Cost correction required**, set a
-cost on every product option, and clear the correction queue. The following
-migration refuses to run, naming `product_variants` or `order_items`, until it
-is. Lines on orders that have not been delivered are filled from the option
-cost; delivered history is never rewritten silently.
+cost on every product option, and clear every delivered row in the correction
+queue. The following migration refuses to run, naming `product_variants` or
+`order_items`, until it is. It fills returned lines from their option cost (a
+return already nets to zero) and unsold lines from their option cost; delivered
+history is never rewritten silently. Stop the old app before running the new
+`tools` image so the brief migration window cannot receive a checkout from the
+old code.
 
 ## Backups
 
