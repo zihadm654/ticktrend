@@ -64,7 +64,7 @@ after(async () => {
 });
 
 let sequence = 1;
-type Line = { quantity: number; costPrice: number | null };
+type Line = { quantity: number; costPrice: number };
 
 async function addOrder(input: {
   status: OrderStatus;
@@ -221,16 +221,15 @@ test("a partially posted order gains only its missing cost row", async () => {
   assert.equal(rows.filter((row) => row.kind === "cogs").length, 1);
 });
 
-test("a missing frozen cost stays unknown: the sale posts and no cost row is fabricated", async () => {
+test("a zero-cost line posts the sale and no cost row is fabricated", async () => {
   const order = await addOrder({
     status: "delivered",
     deliveredAt: "2026-04-10",
-    lines: [{ quantity: 2, costPrice: null }],
+    lines: [{ quantity: 2, costPrice: 0 }],
   });
 
   assert.deepEqual(await reconcile(), { orders: 1, collections: 1, cogs: 0, returns: 0 });
   assert.equal((await rowsFor(order.id)).filter((row) => row.kind === "cogs").length, 0);
-  assert.deepEqual(await ledger.getUnknownCostCoverage(APRIL), { orders: 1, units: 2 });
 });
 
 test("a missing wallet aborts the whole repair and writes nothing", async () => {

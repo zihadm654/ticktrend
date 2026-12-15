@@ -11,8 +11,6 @@ import {
   holderProfitShares,
   ledgerEntries,
   moneyAccounts,
-  orderEvents,
-  orderItems,
   orders,
   settings,
 } from "../src/db/schema";
@@ -221,97 +219,4 @@ test("recording a share twice on the same day updates one entry instead of dupli
   const rows = await database.db.select().from(holderProfitShares);
   assert.equal(rows.length, 1);
   assert.equal(rows[0].profitShareBp, 4_500);
-});
-
-let orderNumber = 0;
-async function addDeliveredOrder(
-  deliveredAt: string,
-  lines: { quantity: number; costPrice: number | null }[],
-  status: "delivered" | "returned" = "delivered",
-  returnedAt?: string,
-) {
-  const suffix = ++orderNumber;
-  const customerId = `books-customer-${suffix}`;
-  const orderId = `books-order-${suffix}`;
-  await database.db.insert(customers).values({
-    id: customerId,
-    name: "Fixture Customer",
-    phone: `+88017123456${String(suffix).padStart(2, "0")}`,
-  });
-  await database.db.insert(orders).values({
-    id: orderId,
-    orderNumber: `BOOKS-${suffix}`,
-    customerId,
-    customerName: "Fixture Customer",
-    customerPhone: "+8801712345678",
-    shippingAddress: { line1: "Fixture Road", area: "Test", city: "Dhaka", zone_id: "zone" },
-    deliveryZoneId: "zone",
-    deliveryFee: 0,
-    subtotal: 10_000,
-    total: 10_000,
-    paymentMethod: "cod",
-    status,
-    createdAt: new Date(deliveredAt),
-  });
-  await database.db.insert(orderItems).values(
-    lines.map((line, index) => ({
-      orderId,
-      productName: "Fixture Watch",
-      variantLabel: `Variant ${index + 1}`,
-      brandName: "Fixture House",
-      unitPrice: 10_000,
-      quantity: line.quantity,
-      lineTotal: 10_000 * line.quantity,
-      costPrice: line.costPrice,
-    })),
-  );
-  await database.db.insert(orderEvents).values({
-    orderId,
-    type: "status_change",
-    fromStatus: "shipped",
-    toStatus: "delivered",
-    actor: "fixture-admin",
-    createdAt: new Date(deliveredAt),
-    updatedAt: new Date(deliveredAt),
-  });
-  if (returnedAt) {
-    await database.db.insert(orderEvents).values({
-      orderId,
-      type: "status_change",
-      fromStatus: "delivered",
-      toStatus: "returned",
-      actor: "fixture-admin",
-      createdAt: new Date(returnedAt),
-      updatedAt: new Date(returnedAt),
-    });
-  }
-}
-
-test("unknown cost coverage names the delivered orders and units that COGS leaves out", async () => {
-  await addDeliveredOrder("2026-03-05T10:00:00Z", [
-    { quantity: 2, costPrice: null },
-    { quantity: 1, costPrice: 8_000 },
-  ]);
-  await addDeliveredOrder("2026-03-06T10:00:00Z", [{ quantity: 3, costPrice: null }]);
-  await addDeliveredOrder("2026-03-07T10:00:00Z", [{ quantity: 4, costPrice: 8_000 }]);
-  await addDeliveredOrder("2026-02-28T10:00:00Z", [{ quantity: 5, costPrice: null }]);
-
-  assert.deepEqual(await ledger.getUnknownCostCoverage(MARCH), { orders: 2, units: 5 });
-});
-
-test("unknown cost coverage ignores returned-after-delivery and pre-go-live orders", async () => {
-  await addDeliveredOrder("2026-03-05T10:00:00Z", [{ quantity: 2, costPrice: null }]);
-  await addDeliveredOrder("2026-03-06T10:00:00Z", [{ quantity: 3, costPrice: null }]);
-  await addDeliveredOrder(
-    "2026-03-07T10:00:00Z",
-    [{ quantity: 4, costPrice: null }],
-    "returned",
-    "2026-03-08T10:00:00Z",
-  );
-  await addDeliveredOrder("2026-02-28T10:00:00Z", [{ quantity: 5, costPrice: null }]);
-
-  assert.deepEqual(await ledger.getUnknownCostCoverage({ from: "2026-02-01", to: "2026-03-31" }), {
-    orders: 2,
-    units: 5,
-  });
 });

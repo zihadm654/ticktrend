@@ -19,6 +19,7 @@ export type CostCorrection = {
   quantity: number;
   unitPrice: number;
   lineTotal: number;
+  status: "delivered" | "returned";
   suggestedCost: number | null;
 };
 
@@ -57,6 +58,7 @@ function CorrectionRow({ row }: { row: CostCorrection }) {
       </td>
       <td data-label="Delivered" className="admin-nowrap">
         {row.deliveredAt}
+        {row.status === "returned" ? <small className="admin-muted"> · returned</small> : null}
       </td>
       <td data-label="Line">
         <strong>{row.productName}</strong>

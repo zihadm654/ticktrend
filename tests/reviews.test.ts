@@ -51,9 +51,9 @@ before(async () => {
     { id: "other", name: "Other", slug: "other", brandId: "b", gender: "men", movement: "quartz" },
   ]);
   await db.insert(productVariants).values([
-    { id: "bought-50", productId: "bought", sku: "B-50", optionLabel: "Black dial", price: 1000, retailPrice: 1000 },
-    { id: "bought-100", productId: "bought", sku: "B-100", optionLabel: "Blue dial", price: 1800, retailPrice: 1800 },
-    { id: "other-50", productId: "other", sku: "O-50", optionLabel: "Black dial", price: 900, retailPrice: 900 },
+    { id: "bought-50", productId: "bought", sku: "B-50", optionLabel: "Black dial", price: 1000, retailPrice: 1000, costPrice: 600 },
+    { id: "bought-100", productId: "bought", sku: "B-100", optionLabel: "Blue dial", price: 1800, retailPrice: 1800, costPrice: 1000 },
+    { id: "other-50", productId: "other", sku: "O-50", optionLabel: "Black dial", price: 900, retailPrice: 900, costPrice: 500 },
   ]);
   await db.insert(customers).values([
     { id: "c1", phone: "+8801711111111", name: "Delivered Buyer" },
@@ -67,8 +67,8 @@ before(async () => {
   ]);
   await db.insert(orderItems).values([
     // Bought in a different option than the one reviewed: still verified, it's the same product.
-    { orderId: "o1", variantId: "bought-100", productName: "Bought", variantLabel: "Blue dial", brandName: "Review House", unitPrice: 1800, quantity: 1, lineTotal: 1800 },
-    { orderId: "o2", variantId: "bought-50", productName: "Bought", variantLabel: "Black dial", brandName: "Review House", unitPrice: 1000, quantity: 1, lineTotal: 1000 },
+    { orderId: "o1", variantId: "bought-100", productName: "Bought", variantLabel: "Blue dial", brandName: "Review House", unitPrice: 1800, quantity: 1, lineTotal: 1800, costPrice: 1000 },
+    { orderId: "o2", variantId: "bought-50", productName: "Bought", variantLabel: "Black dial", brandName: "Review House", unitPrice: 1000, quantity: 1, lineTotal: 1000, costPrice: 600 },
   ]);
 });
 after(async () => {

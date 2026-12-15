@@ -123,7 +123,7 @@ export const productVariants = pgTable("product_variants", {
   id: id(), productId: text("product_id").notNull().references(() => products.id, { onDelete: "cascade" }),
   sku: text("sku").notNull().unique(),
   optionLabel: text("option_label"),
-  retailPrice: integer("retail_price").notNull(), price: integer("price").notNull(), costPrice: integer("cost_price"),
+  retailPrice: integer("retail_price").notNull(), price: integer("price").notNull(), costPrice: integer("cost_price").notNull(),
   stockQuantity: integer("stock_quantity").notNull().default(0), lowStockOverride: integer("low_stock_override"), barcode: text("barcode"),
   isDefault: boolean("is_default").notNull().default(false), isActive: boolean("is_active").notNull().default(true), ...timestamps(),
 }, (t) => [
@@ -132,7 +132,7 @@ export const productVariants = pgTable("product_variants", {
   index("variants_stock_idx").on(t.stockQuantity),
   uniqueIndex("variants_one_default_idx").on(t.productId).where(sql`${t.isDefault} = true`),
   check("variants_price_check", sql`${t.price} >= 0 AND ${t.price} <= ${t.retailPrice}`),
-  check("variants_cost_check", sql`${t.costPrice} IS NULL OR ${t.costPrice} >= 0`),
+  check("variants_cost_check", sql`${t.costPrice} >= 0`),
   check("variants_stock_check", sql`${t.stockQuantity} >= 0`),
   check("variants_low_stock_check", sql`${t.lowStockOverride} IS NULL OR ${t.lowStockOverride} >= 0`),
 ]);
@@ -168,11 +168,11 @@ export const orderItems = pgTable("order_items", {
   variantId: text("variant_id").references(() => productVariants.id, { onDelete: "set null" }),
   productName: text("product_name").notNull(), variantLabel: text("variant_label").notNull(), brandName: text("brand_name").notNull(), imageUrl: text("image_url"),
   unitPrice: integer("unit_price").notNull(), quantity: integer("quantity").notNull(), lineTotal: integer("line_total").notNull(),
-  /** Frozen unit cost copied from the variant when the order is confirmed; null means unknown margin. */
-  costPrice: integer("cost_price"), ...timestamps(),
+  /** Unit cost snapshotted from the variant; refreshed when the order is confirmed. */
+  costPrice: integer("cost_price").notNull(), ...timestamps(),
 }, (t) => [index("order_items_order_idx").on(t.orderId), index("order_items_variant_idx").on(t.variantId),
   check("order_items_amounts_check", sql`${t.unitPrice} >= 0 AND ${t.quantity} > 0 AND ${t.lineTotal} = ${t.unitPrice}::bigint * ${t.quantity}`),
-  check("order_items_cost_price_check", sql`${t.costPrice} IS NULL OR ${t.costPrice} >= 0`)]);
+  check("order_items_cost_price_check", sql`${t.costPrice} >= 0`)]);
 export const orderEvents = pgTable("order_events", {
   id: id(), orderId: text("order_id").notNull().references(() => orders.id, { onDelete: "cascade" }), type: orderEventType("type").notNull(),
   fromStatus: orderStatus("from_status"), toStatus: orderStatus("to_status"), message: text("message"),

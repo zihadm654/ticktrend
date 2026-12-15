@@ -173,6 +173,7 @@ test("COD creates snapshots and pending event without changing stock; same reque
     .where(eq(orderItems.orderId, order.id));
   assert.equal(snapshots.length, 1);
   assert.equal(snapshots[0].unitPrice, 1700);
+  assert.equal(snapshots[0].costPrice, 1100);
   assert.equal(
     (
       await database.db

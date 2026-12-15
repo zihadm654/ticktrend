@@ -3,7 +3,7 @@ import { after, before, beforeEach, test } from "node:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { migrate } from "drizzle-orm/postgres-js/migrator";
 import {
   allocateMoney,
@@ -37,6 +37,8 @@ before(async () => {
   database = await import("../src/db");
   report = await import("../src/lib/accounting/margin-report");
   await migrate(database.db, { migrationsFolder: join(project, "src/db/migrations") });
+  // Model an old store that still has delivered lines awaiting cost correction.
+  await database.db.execute(sql`ALTER TABLE "order_items" ALTER COLUMN "cost_price" DROP NOT NULL`);
   await database.db.insert(moneyAccounts).values({ id: "cash", name: "Counter cash", kind: "cash" });
 });
 
@@ -262,7 +264,7 @@ async function addOrder(input: {
       unitPrice: item.unitPrice,
       quantity: item.quantity,
       lineTotal: item.unitPrice * item.quantity,
-      costPrice: item.costPrice,
+      costPrice: item.costPrice === null ? sql`null` : item.costPrice,
     })),
   );
   await database.db.insert(orderEvents).values({

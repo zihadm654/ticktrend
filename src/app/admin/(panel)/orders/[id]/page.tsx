@@ -135,35 +135,37 @@ export default async function Order({
         <div className="admin-stack">
           <Panel title="Items" description={`${itemCount} ${itemCount === 1 ? "unit" : "units"} across ${o.items.length} ${o.items.length === 1 ? "line" : "lines"}`}>
             <ul className="admin-lines">
-              {o.items.map((i) => (
-                <li key={i.id}>
-                  <span className="admin-thumb">
-                    {i.imageUrl && (
-                      <Image unoptimized width={64} height={64} src={i.imageUrl} alt={i.productName} />
-                    )}
-                  </span>
-                  <span className="admin-line-name">
-                    <small>{i.brandName}</small>
-                    <strong>{i.productName}</strong>
-                    <span>{i.variantLabel}</span>
-                    {profitVisible ? (
-                      <small className="admin-muted">
-                        {i.costPrice === null
-                          ? "Cost correction required"
-                          : `${formatMoney(i.costPrice)} purchase cost per unit`}
-                        {actualLines.get(i.id)?.actualUnitCost !== null &&
-                        actualLines.get(i.id)?.actualUnitCost !== undefined
-                          ? ` · ${formatMoney(actualLines.get(i.id)!.actualUnitCost!)} actual unit cost`
-                          : ""}
-                      </small>
-                    ) : null}
-                  </span>
-                  <span className="admin-line-qty">
-                    {i.quantity} × {formatMoney(i.unitPrice)}
-                  </span>
-                  <strong className="admin-line-total">{formatMoney(i.lineTotal)}</strong>
-                </li>
-              ))}
+              {o.items.map((i) => {
+                const line = actualLines.get(i.id);
+                return (
+                  <li key={i.id}>
+                    <span className="admin-thumb">
+                      {i.imageUrl && (
+                        <Image unoptimized width={64} height={64} src={i.imageUrl} alt={i.productName} />
+                      )}
+                    </span>
+                    <span className="admin-line-name">
+                      <small>{i.brandName}</small>
+                      <strong>{i.productName}</strong>
+                      <span>{i.variantLabel}</span>
+                      {profitVisible ? (
+                        <small className="admin-muted">
+                          {i.costPrice === null
+                            ? "Cost correction required"
+                            : `${formatMoney(i.costPrice)} purchase cost per unit`}
+                          {line && line.productCost !== null
+                            ? ` · ${formatMoney(line.courierShare)} courier · ${formatMoney(line.overheadShare)} overhead · ${formatMoney(line.actualProfit ?? 0)} actual profit`
+                            : ""}
+                        </small>
+                      ) : null}
+                    </span>
+                    <span className="admin-line-qty">
+                      {i.quantity} × {formatMoney(i.unitPrice)}
+                    </span>
+                    <strong className="admin-line-total">{formatMoney(i.lineTotal)}</strong>
+                  </li>
+                );
+              })}
             </ul>
             <dl className="admin-totals">
               <div>

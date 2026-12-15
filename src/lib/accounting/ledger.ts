@@ -6,8 +6,6 @@ import {
   holderProfitShares,
   ledgerEntries,
   moneyAccounts,
-  orderEvents,
-  orderItems,
   orders,
   productVariants,
   settings,
@@ -441,48 +439,6 @@ export async function getStockAtCost(): Promise<StockAtCost> {
     })
     .from(productVariants);
   return { value: wholeTaka(row?.value), units: wholeTaka(row?.units) };
-}
-
-export type UnknownCostCoverage = {
-  /** Orders delivered in the period with at least one line whose frozen cost is null. */
-  orders: number;
-  /** Units on those lines. Their cost is missing from the period's COGS. */
-  units: number;
-};
-
-/**
- * COGS only contains known frozen costs, so an unknown line silently flatters
- * margin. Report the missing coverage separately instead of treating it as zero.
- */
-/**
- * Margin the period's COGS left out because the line had no frozen cost. Only
- * orders that are still delivered count: a returned order's cost no longer
- * affects the books, and a delivery before go-live never entered them.
- */
-export async function getUnknownCostCoverage(periodInput: unknown): Promise<UnknownCostCoverage> {
-  assertAccountingEnabled();
-  const period = ledgerPeriodSchema.parse(periodInput);
-  const goLive = await getGoLiveDate();
-  if (!goLive) return { orders: 0, units: 0 };
-  const [row] = await db
-    .select({
-      orders: sql<string>`count(distinct ${orders.id})::bigint`,
-      units: sql<string>`coalesce(sum(${orderItems.quantity}), 0)::bigint`,
-    })
-    .from(orderItems)
-    .innerJoin(orders, eq(orderItems.orderId, orders.id))
-    .innerJoin(
-      orderEvents,
-      and(
-        eq(orderEvents.orderId, orders.id),
-        eq(orderEvents.type, "status_change"),
-        eq(orderEvents.toStatus, "delivered"),
-        sql`(${orderEvents.createdAt} at time zone ${DHAKA})::date >= ${goLive}`,
-        sql`(${orderEvents.createdAt} at time zone ${DHAKA})::date between ${period.from} and ${period.to}`,
-      ),
-    )
-    .where(and(eq(orders.status, "delivered"), isNull(orderItems.costPrice)));
-  return { orders: wholeTaka(row?.orders), units: wholeTaka(row?.units) };
 }
 
 export type LedgerEntryView = typeof ledgerEntries.$inferSelect & {

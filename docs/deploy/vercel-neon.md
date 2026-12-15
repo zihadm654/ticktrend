@@ -118,6 +118,26 @@ migrations before it builds. Preview deploys (pull requests, Dependabot)
 never touch the database. If you give previews a `DATABASE_URL` at all, point
 it at a separate Neon branch.
 
+### Upgrading to required product costs
+
+The release that makes costs required must not be your first deploy of the
+cost-correction tools. Upgrade in two steps:
+
+1. Deploy the previous release that adds the correction queue. In **Admin →
+   Products**, give every option a purchase cost. In **Admin → Books**, clear
+   every row under **Cost correction required**, including returned orders.
+2. Then deploy this release. Migration `0006` refuses to run while any option or
+   delivered/returned order line still lacks a cost, and its error names
+   `product_variants` or `order_items` so the failing table is obvious. Lines on
+   orders that have not been delivered are filled from the option cost; an unsold
+   line whose option was deleted gets zero. Delivered history is never backfilled
+   silently.
+
+If the build fails on `db:migrate`, the deployed app is still the old one. Clear
+the named queue there, then redeploy. For local development use
+`pnpm db:generate` then `pnpm db:migrate`; `pnpm db:push` reports phantom diffs
+on an existing PGlite database.
+
 ## Troubleshooting
 
 | Symptom | Fix |

@@ -49,6 +49,10 @@ before(async () => {
   accountingOrders = await import("../src/lib/accounting/orders");
   helpers = await import("../src/lib/orders/transitions");
   await migrate(database.db, { migrationsFolder: join(project, "src/db/migrations") });
+  // Model the upgrade path: a store that still has uncosted options and
+  // delivered lines waiting for the explicit correction queue.
+  await database.db.execute(sql`ALTER TABLE "product_variants" ALTER COLUMN "cost_price" DROP NOT NULL`);
+  await database.db.execute(sql`ALTER TABLE "order_items" ALTER COLUMN "cost_price" DROP NOT NULL`);
 
   await database.db.insert(moneyAccounts).values([
     { id: CASH, name: "Counter cash", kind: "cash" },
@@ -85,7 +89,7 @@ before(async () => {
       sku: "ORDERS-UNKNOWN",
       retailPrice: 15_000,
       price: 10_000,
-      costPrice: null,
+      costPrice: sql`null`,
       stockQuantity: 100,
     },
   ]);
@@ -104,7 +108,7 @@ beforeEach(async () => {
     .where(eq(productVariants.id, KNOWN));
   await database.db
     .update(productVariants)
-    .set({ costPrice: null, stockQuantity: 100 })
+    .set({ costPrice: sql`null`, stockQuantity: 100 })
     .where(eq(productVariants.id, UNKNOWN));
   await database.db.insert(settings).values({ key: GO_LIVE_SETTING_KEY, value: GO_LIVE });
 });
@@ -153,6 +157,7 @@ async function pendingOrder(
       unitPrice: 10_000,
       quantity: line.quantity,
       lineTotal: 10_000 * line.quantity,
+      costPrice: sql`null`,
     })),
   );
   return order;
@@ -306,11 +311,11 @@ test("the ledger reports the delivered sale as collected and every frozen line a
   assert.ok(stock.units >= 2);
 });
 
-async function legacyDeliveredLine(deliveredAt: string) {
+async function legacyDeliveredLine(deliveredAt: string, status: "delivered" | "returned" = "delivered") {
   const order = await pendingOrder("cod", [{ variantId: KNOWN, quantity: 2 }]);
   await database.db
     .update(orders)
-    .set({ status: "delivered" })
+    .set({ status })
     .where(eq(orders.id, order.id));
   await database.db.insert(orderEvents).values({
     orderId: order.id,
@@ -321,6 +326,16 @@ async function legacyDeliveredLine(deliveredAt: string) {
     createdAt: new Date(deliveredAt),
     updatedAt: new Date(deliveredAt),
   });
+  if (status === "returned")
+    await database.db.insert(orderEvents).values({
+      orderId: order.id,
+      type: "status_change",
+      fromStatus: "delivered",
+      toStatus: "returned",
+      actor: actor.actor,
+      createdAt: new Date(deliveredAt),
+      updatedAt: new Date(deliveredAt),
+    });
   const [line] = await database.db
     .select()
     .from(orderItems)
@@ -373,6 +388,27 @@ test("historical correction updates the line, posts COGS at the delivery date an
   );
   assert.equal((await rowsFor(order.id)).filter((row) => row.kind === "cogs").length, 1);
   assert.equal((await accountingOrders.listCostCorrections()).length, 0);
+});
+
+test("a returned correction updates the line without inventing ledger rows", async () => {
+  const { order, line } = await legacyDeliveredLine("2020-06-02T10:00:00Z", "returned");
+  const queue = await accountingOrders.listCostCorrections();
+  assert.equal(queue.length, 1);
+  assert.equal(queue[0].status, "returned");
+
+  const result = await accountingOrders.correctLineCost({
+    lineId: line.id,
+    costPrice: 4_000,
+    actor: "fixture-admin",
+  });
+
+  assert.equal(result.ledgerEntryId, null);
+  assert.equal((await rowsFor(order.id)).length, 0);
+  const [corrected] = await database.db
+    .select()
+    .from(orderItems)
+    .where(eq(orderItems.id, line.id));
+  assert.equal(corrected.costPrice, 4_000);
 });
 
 test("a pre-go-live correction updates the line without posting a ledger entry", async () => {

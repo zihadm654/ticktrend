@@ -170,7 +170,7 @@ export default async function BooksPage({
         <Panel
           id="cost-corrections"
           title="Cost correction required"
-          description="These delivered lines have no frozen cost. Enter the real buying cost once for each line; the missing cost of goods is posted at the delivery date and the timeline records the change."
+          description="These historical lines have no frozen cost. Enter the real buying cost once for each line; a delivered line posts the missing cost of goods at its delivery date, and the timeline records the change."
           actions={<Tag tone="warn">{costCorrections.length} lines</Tag>}
         >
           <CostCorrections rows={costCorrections} />

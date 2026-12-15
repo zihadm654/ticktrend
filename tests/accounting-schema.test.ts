@@ -3,7 +3,7 @@ import { before, after, test } from "node:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { migrate } from "drizzle-orm/postgres-js/migrator";
 import { capitalHolders, customers, expenseCategories, ledgerEntries, moneyAccounts, orderItems, orders } from "../src/db/schema";
 import { storeConfig } from "../store.config";
@@ -142,14 +142,14 @@ test("a reversal references the entry it reverses and that entry must exist", as
   await assert.rejects(insertEntry({ reversesId: "missing-entry" }));
 });
 
-test("an order line freezes an optional, non-negative cost", async () => {
+test("an order line requires a non-negative frozen cost", async () => {
   const line = (costPrice: number | null) =>
     database.db.insert(orderItems).values({
       orderId: "order", productName: "Fixture", variantLabel: "Default", brandName: "Fixture",
-      unitPrice: 1700, quantity: 1, lineTotal: 1700, costPrice,
+      unitPrice: 1700, quantity: 1, lineTotal: 1700,
+      costPrice: costPrice === null ? sql`null` : costPrice,
     });
-  const [unknown] = await line(null).returning();
-  assert.equal(unknown.costPrice, null);
+  await assert.rejects(line(null));
   const [known] = await line(900).returning();
   assert.equal(known.costPrice, 900);
   await assert.rejects(line(-1));

@@ -159,7 +159,7 @@ pk(product_id, feature_id)`. A product shows one feature per group at most.
 **product_variants** — the purchasable unit. Watch variants are dial/strap
 options, not sizes.
 `id, product_id fk, sku (uq), option_label ("Black dial · steel strap"),
-retail_price int (MSRP), price int (asking/sale), cost_price int? (admin-only),
+retail_price int (MSRP), price int (asking/sale), cost_price int (required, admin-only),
 stock_quantity int default 0, low_stock_override int?, barcode?,
 is_default bool, is_active bool`
 Constraint: `price <= retail_price`. A product has ≥1 variant; single-option
@@ -179,7 +179,7 @@ customer_id fk, status enum('pending','confirmed','packed','shipped','delivered'
 customer_name, customer_phone, customer_email? (denormalized snapshot),
 shipping_address jsonb {line1, line2?, area, city, zone_id},
 delivery_zone_id, delivery_fee int, subtotal int, discount int default 0,
-total int,
+total int, courier_cost int default 0 (actual courier spend, never shown to customers),
 payment_method enum('cod','bkash','nagad'), payment_txn_id?,
 payment_verified bool default false,
 coupon_code?, customer_note?, courier_name?, tracking_id?,
@@ -188,9 +188,10 @@ cancelled_reason?, source enum('web') default web`
 **order_items** — price-frozen snapshot.
 `id, order_id fk, variant_id fk?, product_name, variant_label, brand_name,
 image_url?, unit_price int, quantity int, line_total int,
-cost_price int? (frozen from the variant when the order is confirmed)`
+cost_price int (snapshotted from the variant at checkout, refreshed when the order is confirmed)`
 (snapshot columns survive product deletion; fk nullable + `on delete set null`;
-a null frozen cost is reported as unknown margin, never as zero)
+the cost is required, and a delivered line missing one belongs to the explicit
+cost-correction queue, never to an unknown or zero margin)
 
 **order_events** — the ticket timeline.
 `id, order_id fk, type enum('status_change','note','call_logged','system'),
@@ -207,7 +208,9 @@ is_active bool, note?`
 The active holders' ownership shares must total 10000; enforced on write.
 
 **expense_categories** — editable labels for money paid out.
-`id, name (uq), sort_order int, is_active bool`
+`id, name (uq), sort_order int, is_active bool, is_overhead bool default true`
+(Non-overhead categories, such as Courier, stay out of the actual-profit
+overhead pool because their cost is attributed per order.)
 
 **ledger_entries** — one immutable money movement or cost recognition.
 `id, occurred_at date, kind enum('opening_balance','opening_capital',
@@ -571,12 +574,24 @@ retained profit, holder shares and recent entries. A permanent go-live marker is
 visible. Wallet balances, retained profit, stock and the marker do not change
 when the period changes.
 
-Order integration runs inside the status-change transaction: confirmation freezes
-the variant's current cost onto every line; delivery posts `sale_collection` into
-the wallet matching the payment method plus a non-cash `cogs`; a return posts
-`sale_return` and `cogs_return`. A missing frozen cost is reported as unknown
-margin and in-stock unknown costs are named; neither is valued at zero.
-**Accept:** every report equals a direct sum of its ledger rows; earned counts
+The books also show an order-derived actual-profit report by product and option:
+units, product sales, purchase cost, delivery net, the delivery month's overhead
+share, actual profit and actual unit cost. It names the monthly overhead pool,
+unallocated overhead and unattributed delivery cost (non-overhead expenses minus
+courier costs attributed to orders). Owner shares and distributions stay on
+ledger trading profit, and a short note explains why the two figures differ.
+
+Order integration runs inside the status-change transaction: checkout snapshots
+the variant's cost, confirmation refreshes and freezes it onto every line;
+delivery posts `sale_collection` into the wallet matching the payment method plus
+a non-cash `cogs`; a return posts `sale_return` and `cogs_return`. A legacy
+delivered or returned line with no frozen cost appears in an explicit admin
+correction queue; a correction updates the line once, posts the missing COGS at
+its delivery date when that date is inside the books and the order is still
+delivered, and records an `order_events` audit row.
+**Accept:** every ledger report equals a direct sum of its ledger rows; the
+actual-profit report equals its order inputs, with line shares summing to the
+order and monthly overhead shares summing to the pool; earned counts
 confirmed-or-later orders by Dhaka order date, matching the dashboard; a delivery
 writes exactly one collection and one COGS row, and a return nets both to zero
 without double-counting stock; an inventory purchase never changes trading

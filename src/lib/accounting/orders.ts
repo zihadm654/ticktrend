@@ -140,9 +140,9 @@ export type ReturnPosting = { saleReturns: number; cogsReturns: number };
  * On delivery the cash is collected and the frozen cost is recognised. Both
  * rows carry the order and are written in the same transaction as the status
  * change. Each kind is checked independently so a partially posted order can be
- * completed without duplicating the row that already exists. Unknown-cost lines
- * contribute nothing to COGS; the report marks the order as unknown margin
- * instead of pretending the cost was zero.
+ * completed without duplicating the row that already exists. New deliveries are
+ * fully costed; a legacy line with no frozen cost contributes nothing here and
+ * stays in the correction queue instead of being valued at zero.
  */
 export async function postOrderDelivered(
   tx: DbTransaction,
@@ -418,6 +418,7 @@ export type CostCorrectionRow = {
   quantity: number;
   unitPrice: number;
   lineTotal: number;
+  status: "delivered" | "returned";
   /** The option's current cost, offered as a starting point only. */
   suggestedCost: number | null;
 };
@@ -440,6 +441,7 @@ export async function listCostCorrections(): Promise<CostCorrectionRow[]> {
       quantity: orderItems.quantity,
       unitPrice: orderItems.unitPrice,
       lineTotal: orderItems.lineTotal,
+      status: orders.status,
       suggestedCost: productVariants.costPrice,
     })
     .from(orderItems)
@@ -453,11 +455,17 @@ export async function listCostCorrections(): Promise<CostCorrectionRow[]> {
       ),
     )
     .leftJoin(productVariants, eq(orderItems.variantId, productVariants.id))
-    .where(and(eq(orders.status, "delivered"), isNull(orderItems.costPrice)))
+    .where(
+      and(
+        inArray(orders.status, ["delivered", "returned"]),
+        isNull(orderItems.costPrice),
+      ),
+    )
     .groupBy(orderItems.id, orders.id, productVariants.id)
     .orderBy(asc(orders.orderNumber), asc(orderItems.id));
   return rows.map((row) => ({
     ...row,
+    status: row.status as "delivered" | "returned",
     quantity: Number(row.quantity),
     unitPrice: Number(row.unitPrice),
     lineTotal: Number(row.lineTotal),
@@ -473,7 +481,9 @@ export type CostCorrectionResult = {
 /**
  * Correct one historical delivered line. The line is updated once, the missing
  * COGS is posted at the delivery date (never before go-live), and an order event
- * records the old and new cost and the actor. No automatic backfill exists.
+ * records the old and new cost and the actor. A returned order needs the cost on
+ * the line for the migration, but its sale and cost already net to zero, so no
+ * ledger row is invented. No automatic backfill exists.
  */
 export async function correctLineCost(input: {
   lineId: string;
@@ -501,8 +511,8 @@ export async function correctLineCost(input: {
       .where(eq(orderItems.id, input.lineId))
       .for("update");
     if (!item) throw new Error("Order line not found.");
-    if (item.status !== "delivered")
-      throw new Error("Only delivered order lines can be corrected.");
+    if (item.status !== "delivered" && item.status !== "returned")
+      throw new Error("Only delivered or returned order lines can be corrected.");
     if (item.costPrice !== null)
       throw new Error("This line already has a frozen cost; it cannot be corrected again.");
 
@@ -533,7 +543,7 @@ export async function correctLineCost(input: {
       throw new Error("The corrected cost is too large to post.");
     const goLive = await getGoLiveDate(tx);
     let ledgerEntryId: string | null = null;
-    if (goLive && date >= goLive && amount > 0) {
+    if (item.status === "delivered" && goLive && date >= goLive && amount > 0) {
       const account = await accountFor(tx, item.paymentMethod);
       const entry = await postEntryInTransaction(tx, {
         occurredAt: date,

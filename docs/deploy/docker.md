@@ -72,6 +72,13 @@ docker compose up -d --build
 `setup` runs again and applies any new migrations. The seed is idempotent:
 it never resets your admin account or catalog edits.
 
+The release that makes product costs required needs one preparatory deploy:
+upgrade to the version with **Admin → Books → Cost correction required**, set a
+cost on every product option, and clear the correction queue. The following
+migration refuses to run, naming `product_variants` or `order_items`, until it
+is. Lines on orders that have not been delivered are filled from the option
+cost; delivered history is never rewritten silently.
+
 ## Backups
 
 Everything that matters is in two volumes:

@@ -60,7 +60,7 @@ before(async () => {
   // A small store touching every kind of copied data.
   await database.publicDb.insert(s.brands).values({ id: "brand", name: "Meral House", slug: "meral-house", brandType: "local" });
   await database.publicDb.insert(s.products).values({ id: "product", name: "Rain Archive", slug: "rain-archive", brandId: "brand", gender: "unisex", movement: "quartz" });
-  await database.publicDb.insert(s.productVariants).values({ id: "variant", productId: "product", sku: "RA-50", optionLabel: "Black dial", price: 1700, retailPrice: 2400, stockQuantity: 9 });
+  await database.publicDb.insert(s.productVariants).values({ id: "variant", productId: "product", sku: "RA-50", optionLabel: "Black dial", price: 1700, retailPrice: 2400, costPrice: 1000, stockQuantity: 9 });
   await database.publicDb.insert(s.productImages).values({ productId: "product", url: "/seed/x.webp", alt: "Rain Archive" });
   await database.publicDb.insert(s.features).values({ id: "feature", name: "Luminous hands", slug: "luminous-hands", group: "display" });
   await database.publicDb.insert(s.productFeatures).values({ productId: "product", featureId: "feature" });
