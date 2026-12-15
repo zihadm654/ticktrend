@@ -72,6 +72,7 @@ async function variant(stock = 7) {
       optionLabel: "Black dial · steel strap",
       price: 1700,
       retailPrice: 2400,
+      costPrice: 1100,
       stockQuantity: stock,
     })
     .returning();

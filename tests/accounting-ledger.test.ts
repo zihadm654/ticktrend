@@ -70,12 +70,12 @@ before(async () => {
       stockQuantity: 3,
     },
     {
-      id: "variant-unknown",
+      id: "variant-second",
       productId: "product",
-      sku: "sku-unknown",
+      sku: "sku-second",
       retailPrice: 30_000,
       price: 25_000,
-      costPrice: null,
+      costPrice: 15_000,
       stockQuantity: 2,
     },
   ]);
@@ -144,7 +144,7 @@ test("COGS moves profit but not cash, and a supplier payment moves cash but not 
   assert.equal((await ledger.getAccountBalances()).find((account) => account.id === BKASH)!.balance, -40_000);
   totals = await ledger.getPeriodTotals(period);
   assert.equal(totals.tradingProfit, -30_000, "a restock is not an expense");
-  assert.deepEqual(await ledger.getStockAtCost(), { value: 60_000, unitsWithKnownCost: 3, unitsWithUnknownCost: 2 });
+  assert.deepEqual(await ledger.getStockAtCost(), { value: 90_000, units: 5 });
 });
 
 test("a void keeps both rows and nets the affected total to zero", async () => {

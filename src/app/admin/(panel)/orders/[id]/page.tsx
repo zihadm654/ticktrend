@@ -19,8 +19,10 @@ import { db } from "@/db";
 import { orders, orderEvents, type OrderStatus } from "@/db/schema";
 import { requireAdmin } from "@/lib/admin/session";
 import { formatMoney } from "@/lib/money";
-import { calculateOrderMargin } from "@/lib/accounting/margins";
+import { isAccountingEnabled } from "@/lib/accounting/availability";
+import { getOrderActualProfit } from "@/lib/accounting/margin-report";
 import {
+  ADMIN_TIME_ZONE,
   FULFILMENT_STEPS,
   PAYMENT_LABELS,
   STATUS_LABELS,
@@ -69,8 +71,22 @@ export default async function Order({
   const reachedIndex = FULFILMENT_STEPS.indexOf(branchFrom as (typeof FULFILMENT_STEPS)[number]);
   const zone = storeConfig.checkout.deliveryZones.find((z) => z.id === o.deliveryZoneId);
   const itemCount = o.items.reduce((sum, i) => sum + i.quantity, 0);
-  const margin = calculateOrderMargin(o.items, { returned: o.status === "returned" });
-  const marginVisible = o.status !== "pending" && o.status !== "cancelled" && o.status !== "returned";
+  const deliveredEvent = o.events.find(
+    (event) => event.type === "status_change" && event.toStatus === "delivered",
+  );
+  const deliveredAt = deliveredEvent
+    ? deliveredEvent.createdAt.toLocaleDateString("en-CA", { timeZone: ADMIN_TIME_ZONE })
+    : null;
+  const profitVisible = isAccountingEnabled() && (o.status === "delivered" || o.status === "returned");
+  const actual = profitVisible
+    ? await getOrderActualProfit({
+        order: o,
+        items: o.items,
+        deliveredAt,
+        returned: o.status === "returned",
+      })
+    : null;
+  const actualLines = new Map(actual?.lines.map((line) => [line.id, line]) ?? []);
   return (
     <>
       <PageHeader
@@ -130,11 +146,15 @@ export default async function Order({
                     <small>{i.brandName}</small>
                     <strong>{i.productName}</strong>
                     <span>{i.variantLabel}</span>
-                    {marginVisible ? (
+                    {profitVisible ? (
                       <small className="admin-muted">
                         {i.costPrice === null
-                          ? "Cost unknown"
-                          : `${formatMoney(i.costPrice)} cost · ${formatMoney((i.unitPrice - i.costPrice) * i.quantity)} margin`}
+                          ? "Cost correction required"
+                          : `${formatMoney(i.costPrice)} purchase cost per unit`}
+                        {actualLines.get(i.id)?.actualUnitCost !== null &&
+                        actualLines.get(i.id)?.actualUnitCost !== undefined
+                          ? ` · ${formatMoney(actualLines.get(i.id)!.actualUnitCost!)} actual unit cost`
+                          : ""}
                       </small>
                     ) : null}
                   </span>
@@ -165,42 +185,63 @@ export default async function Order({
                 <dd>{formatMoney(o.total)}</dd>
               </div>
             </dl>
-            {marginVisible ? (
+            {actual ? (
               <>
                 <dl className="admin-totals">
                   <div>
-                    <dt>Product revenue</dt>
-                    <dd>{formatMoney(margin.revenue)}</dd>
+                    <dt>Paid by customer</dt>
+                    <dd>{formatMoney(actual.revenue)}</dd>
                   </div>
                   <div>
-                    <dt>Known cost</dt>
-                    <dd>{formatMoney(margin.knownCost)}</dd>
+                    <dt>Product sales after discount</dt>
+                    <dd>{formatMoney(actual.productSales)}</dd>
+                  </div>
+                  <div>
+                    <dt>Purchase cost</dt>
+                    <dd>{actual.productCost === null ? "Correction required" : formatMoney(actual.productCost)}</dd>
+                  </div>
+                  <div>
+                    <dt>Delivery fee charged</dt>
+                    <dd>{formatMoney(actual.deliveryFee)}</dd>
+                  </div>
+                  <div>
+                    <dt>Courier cost paid</dt>
+                    <dd>{formatMoney(actual.courierCost)}</dd>
+                  </div>
+                  <div>
+                    <dt>Overhead share</dt>
+                    <dd>{formatMoney(actual.overhead)}</dd>
                   </div>
                   <div className="grand">
-                    <dt>Gross margin</dt>
-                    <dd>{formatMoney(margin.knownGrossMargin)}</dd>
+                    <dt>Actual profit</dt>
+                    <dd>{actual.actualProfit === null ? "Correction required" : formatMoney(actual.actualProfit)}</dd>
                   </div>
                 </dl>
                 <p className="admin-muted">
-                  Product margin only. Delivery fee and discount stay in the totals above; shop expenses are not
-                  allocated to this order.
+                  Actual profit uses what the customer paid, the frozen purchase cost, this order&apos;s courier cost
+                  and its share of the delivery month&apos;s overhead. The ledger&apos;s trading profit and owner shares
+                  are unchanged.
                 </p>
-                {margin.hasUnknownCost ? (
+                {actual.correctionNeeded ? (
                   <div className="admin-callout" data-tone="warn">
                     <p>
-                      {margin.unknownUnits} {margin.unknownUnits === 1 ? "unit has" : "units have"} no frozen cost, so
-                      the margin above covers only the known lines. The missing cost is not valued at zero.
+                      This delivered order has a line with no frozen cost, so actual profit cannot be calculated.
+                      Correct the line before relying on the figure.{" "}
+                      <Link href="/admin/books#cost-corrections">Open cost corrections</Link>.
                     </p>
+                  </div>
+                ) : null}
+                {o.status === "returned" ? (
+                  <div className="admin-callout" data-tone="info">
+                    <p>Returned order — the sale and its cost cancel, so actual profit is zero.</p>
                   </div>
                 ) : null}
               </>
             ) : (
               <p className="admin-muted">
                 {o.status === "pending"
-                  ? "Cost freezes when this order is confirmed, so margin is not known yet."
-                  : o.status === "returned"
-                    ? "Returned order — the sale and its cost cancel, so margin is zero."
-                    : "Cancelled order — margin is not recognised."}
+                  ? "Cost freezes when this order is confirmed, so actual profit is not known yet."
+                  : "Cancelled order — actual profit is not recognised."}
               </p>
             )}
           </Panel>

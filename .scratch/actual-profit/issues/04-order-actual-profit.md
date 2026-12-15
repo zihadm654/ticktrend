@@ -8,14 +8,14 @@ line with no cost points to the correction queue instead of showing a margin.
 
 **Blocked by:** 01, 03
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Actual profit is calculated from what the customer paid, frozen product cost, courier cost and overhead share.
-- [ ] Discount is split across lines by value; delivery fee, courier and overhead are split by quantity.
-- [ ] Line actual profits sum exactly to the order actual profit.
-- [ ] Overhead is allocated within the order's delivery month and does not change when the report filter changes.
-- [ ] A returned order reports zero actual profit.
-- [ ] A pending or cancelled order shows no actual profit.
-- [ ] A line with no frozen cost shows a correction prompt, not an unknown or zero margin.
-- [ ] The order detail is usable at 360 px and desktop.
-- [ ] `pnpm lint`, `pnpm typecheck` and `pnpm test` pass.
+- [x] Actual profit is calculated from what the customer paid, frozen product cost, courier cost and overhead share.
+- [x] Discount is split across lines by value; delivery fee, courier and overhead are split by quantity.
+- [x] Line actual profits sum exactly to the order actual profit.
+- [x] Overhead is allocated within the order's delivery month and does not change when the report filter changes.
+- [x] A returned order reports zero actual profit.
+- [x] A pending or cancelled order shows no actual profit.
+- [x] A line with no frozen cost shows a correction prompt, not an unknown or zero margin.
+- [x] The order detail is usable at 360 px and desktop.
+- [x] `pnpm lint`, `pnpm typecheck` and `pnpm test` pass.

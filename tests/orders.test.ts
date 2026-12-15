@@ -33,7 +33,7 @@ before(async () => {
 after(async () => { if (database) await database.closeDb(); process.chdir(project); if (temporary) rmSync(temporary, { recursive: true, force: true }); });
 
 async function variant(stock = 10) {
-  const [row] = await database.db.insert(productVariants).values({ productId: "test-product", sku: crypto.randomUUID(), optionLabel: "Black dial · steel strap", price: 100, retailPrice: 150, stockQuantity: stock }).returning();
+  const [row] = await database.db.insert(productVariants).values({ productId: "test-product", sku: crypto.randomUUID(), optionLabel: "Black dial · steel strap", price: 100, retailPrice: 150, costPrice: 60, stockQuantity: stock }).returning();
   return row;
 }
 async function pending(lines: { id: string | null; quantity: number }[]) {
