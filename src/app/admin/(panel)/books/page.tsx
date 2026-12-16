@@ -439,7 +439,7 @@ export default async function BooksPage({
           </div>
         ) : null}
 
-        <dl className="admin-config">
+        <dl className="admin-config costing">
           <div>
             <dt>Overhead in this period</dt>
             <dd>

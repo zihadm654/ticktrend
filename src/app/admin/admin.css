@@ -658,6 +658,7 @@
 .admin-panel {
   min-width: 0;
   padding: 22px;
+  margin: 16px 0;
   border: 1px solid var(--line);
   border-radius: var(--r-xl);
   background: var(--panel);
@@ -3311,6 +3312,9 @@ a.admin-kpi:hover .admin-kpi-arrow {
 .admin-config {
   display: grid;
   margin: 0;
+}
+.costing {
+    grid-template-columns: 2fr 1fr;
 }
 .admin-config > div {
   display: grid;
