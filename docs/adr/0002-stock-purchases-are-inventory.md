@@ -27,3 +27,11 @@ sum and be tempted to "fix" it. This is the note that says: it is deliberate.
   the catalog's current cost × quantity. These can disagree when cost prices are
   edited after a purchase; the accounting section reports the ledger figure and
   the catalog figure separately rather than pretending they match.
+- Opening stock is part of that balance and is written as a non-cash
+  `opening_stock` row at go-live. A supplier payment is recorded from the books
+  page as `inventory_purchase`: it debits the chosen wallet and raises stock
+  value, never trading profit.
+- Returns are line-level. A returned unit that goes back on the shelf reverses
+  its COGS; a damaged unit does not, so its cost stays recognised as a real loss.
+  Actual profit therefore counts sold units and keeps sold and damaged cost,
+  while the ledger's COGS return covers only restocked units.

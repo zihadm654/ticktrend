@@ -82,6 +82,14 @@ history is never rewritten silently. Stop the old app before running the new
 `tools` image so the brief migration window cannot receive a checkout from the
 old code.
 
+The release that adds stock value and line returns has two additive migrations:
+`0007` adds the non-cash `opening_stock` kind, and `0008` adds the return header
+and line tables. `setup` applies both. A new store enters **Opening stock** in the
+books setup prompt; a store already running the books records later supplier
+payments from the **Stock at cost** panel. Returns are recorded line by line on a
+delivered or shipped order, with a restocked quantity for the units fit for the
+shelf.
+
 ## Backups
 
 Everything that matters is in two volumes:

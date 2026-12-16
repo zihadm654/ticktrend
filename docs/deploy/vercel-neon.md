@@ -141,6 +141,25 @@ still-live admin, then redeploy. For local development use `pnpm db:generate`
 then `pnpm db:migrate`; `pnpm db:push` reports phantom diffs on an existing
 PGlite database.
 
+### Upgrading to stock value and line returns
+
+Migration `0007` adds the non-cash `opening_stock` ledger kind and rebuilds the
+ledger direction and cash checks. Migration `0008` adds `order_returns` and
+`order_return_items`. Both are additive and need no data from the admin before
+they run; existing ledger and order rows stay valid.
+
+After the deploy, open **Admin → Books**. A store that has not started the books
+yet sees **Opening stock** in the setup prompt: enter the cost value of the stock
+already on hand, then save the opening position. A store whose books already
+started records every later supplier payment from the **Stock at cost** panel;
+that debits the wallet and raises stock value without touching trading profit.
+The panel shows the ledger stock value, today's catalog value and their
+difference, so a cost edit after a purchase is visible rather than hidden.
+
+Line-level returns are available on any delivered or shipped order. Choose the
+units that came back and how many are fit for the shelf; damaged units stay out
+of stock and keep their cost.
+
 ## Troubleshooting
 
 | Symptom | Fix |

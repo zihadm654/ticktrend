@@ -38,6 +38,19 @@ The unit cost copied onto an order line at the moment the order is confirmed, so
 later price changes never rewrite an earlier sale's margin.
 _Avoid_: Current cost, latest cost
 
+**Return**:
+A dated event recording units that came back from a delivered or shipped order,
+line by line. Each line carries how many units returned and how many were fit to
+go back on the shelf.
+_Avoid_: Refund, reversal, RTO (as a status only)
+
+**Actual profit**:
+An order-derived figure separate from trading profit: what the customer kept
+paying, minus the cost of units the shop no longer owns, the order's courier bill
+and its share of overhead. Restocked units give their cost back; damaged units
+keep it.
+_Avoid_: Net profit, true profit, real profit
+
 ### Money
 
 **Books**:
@@ -75,8 +88,15 @@ _Avoid_: Stock expense, purchase cost, restock
 **Stock at cost**:
 The cost value of units still in stock, reported separately from both cash and
 trading profit because unsold stock is money that has left a wallet without yet
-becoming a cost of goods.
+becoming a cost of goods. The books derive it as
+`opening_stock + inventory_purchase − cogs + cogs_return` and show the catalog's
+current cost × quantity beside it.
 _Avoid_: Inventory value, stock value, asset
+
+**Opening stock**:
+The cost value of stock already on hand on the day the books begin. It is a
+non-cash ledger row, like opening capital, because no money moved on that day.
+_Avoid_: Initial inventory, starting stock value
 
 **Adjustment**:
 A ledger entry that corrects the books for something the system cannot derive,

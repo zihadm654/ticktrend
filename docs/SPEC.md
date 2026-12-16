@@ -198,6 +198,17 @@ cost-correction queue, never to an unknown or zero margin)
 from_status?, to_status?, message?, actor ('system' | admin user id),
 created_at`
 
+**order_returns** — one dated return event per visit.
+`id, order_id fk, occurred_at date, reason?, actor, created_at`
+
+**order_return_items** — the lines and units that came back.
+`id, return_id fk, order_item_id fk, quantity int (>0),
+restocked_quantity int (0–quantity), created_at`
+A line may be returned over several events but never beyond the quantity
+ordered. Only restocked units go back to stock; damaged units stay out and keep
+their cost. A partial return leaves the order `delivered`; returning the last
+unit moves it to `returned`.
+
 **money_accounts** — the wallets movements pass through.
 `id, name, kind enum('cash','bkash','nagad','bank'), is_active bool`
 Balances are derived from ledger rows, never stored.
@@ -213,13 +224,17 @@ The active holders' ownership shares must total 10000; enforced on write.
 overhead pool because their cost is attributed per order.)
 
 **ledger_entries** — one immutable money movement or cost recognition.
-`id, occurred_at date, kind enum('opening_balance','opening_capital',
+`id, occurred_at date, kind enum('opening_balance','opening_capital','opening_stock',
 'sale_collection','sale_return','cogs','cogs_return','inventory_purchase',
 'expense','capital_contribution','drawing','profit_distribution','adjustment'),
 direction enum('in','out'), amount int (>0), affects_cash bool (constrained to
 agree with kind), money_account_id fk, holder_id? fk, order_id? fk,
 expense_category_id? fk, group_id?, reverses_id? fk, voided_at?, note?, actor,
 created_at`
+`opening_stock` is non-cash and joins opening capital as part of the position
+the books start from. Stock value per the books is
+`opening_stock + inventory_purchase − cogs + cogs_return`, reported beside the
+catalog's cost × quantity rather than mixed into one figure.
 There is no `updated_at`; a correction is a void plus a reversal, not an edit.
 
 **banners** —
@@ -266,8 +281,11 @@ returned  -> (terminal)
 - Transitions validated in `src/lib/orders/transitions.ts`; invalid transitions
   throw. Every transition writes an `order_events` row.
 - Stock decrements on `pending → confirmed`; restores on cancellation *after*
-  confirmation and on `returned`. (COD orders cancel frequently *before*
-  confirmation — those never touched stock.)
+  confirmation. A return restocks only the units marked restocked on its
+  `order_return_items` rows; damaged units stay out. Returning the last unit
+  moves `delivered → returned` once; a partial return keeps the order delivered.
+  (COD orders cancel frequently *before* confirmation — those never touched
+  stock.)
 
 ---
 
@@ -565,39 +583,51 @@ units and render only through `formatMoney()`. See `docs/adr/0001-money-movement
 and `docs/adr/0002-stock-purchases-are-inventory.md`.
 
 ### AC-01 · Books and the ledger
-`/admin/books`: before go-live, a setup prompt with wallets, holders, go-live date
-and opening balances. After it, a period report (default: this Dhaka month;
-missing/malformed/backwards input falls back rather than erroring) showing
+`/admin/books`: before go-live, a setup prompt with wallets, holders, go-live date,
+opening balances and opening stock. After it, a period report (default: this Dhaka
+month; missing/malformed/backwards input falls back rather than erroring) showing
 trading profit, collected, cost of goods, expenses, earned vs collected with the
 gap named, cash per money account with the period movement, stock at cost,
 retained profit, holder shares and recent entries. A permanent go-live marker is
 visible. Wallet balances, retained profit, stock and the marker do not change
 when the period changes.
 
+Stock at cost is shown twice: the ledger figure
+(`opening_stock + inventory_purchase − cogs + cogs_return`) and the catalog's
+current cost × quantity, with the difference named. An admin can record a supplier
+payment from the stock panel: it debits the chosen wallet and posts
+`inventory_purchase`, raising stock value without touching trading profit.
+
 The books also show an order-derived actual-profit report by product and option:
-units, product sales, purchase cost, delivery net, the delivery month's overhead
-share, actual profit and actual unit cost. It names the monthly overhead pool,
-unallocated overhead and unattributed delivery cost (non-overhead expenses minus
-courier costs attributed to orders). Owner shares and distributions stay on
+units sold, product sales, purchase cost, delivery net, the delivery month's
+overhead share, actual profit and actual unit cost. It names the monthly overhead
+pool, unallocated overhead and unattributed delivery cost (non-overhead expenses
+minus courier costs attributed to orders). Owner shares and distributions stay on
 ledger trading profit, and a short note explains why the two figures differ.
 
 Order integration runs inside the status-change transaction: checkout snapshots
 the variant's cost, confirmation refreshes and freezes it onto every line;
 delivery posts `sale_collection` into the wallet matching the payment method plus
-a non-cash `cogs`; a return posts `sale_return` and `cogs_return`. A legacy
-delivered line with no frozen cost appears in an explicit admin correction queue;
-a correction updates the line once, posts the missing COGS at its delivery date
-when that date is inside the books, and records an `order_events` audit row. The
-required-cost migration fills a returned line from its option cost because the
-return already nets the sale and cost to zero, and fills unsold lines from their
-option cost; only delivered history waits for an explicit correction.
+a non-cash `cogs`; a return posts `sale_return` and `cogs_return` for that return
+event only. A legacy delivered line with no frozen cost appears in an explicit
+admin correction queue; a correction updates the line once, posts the missing COGS
+at its delivery date when that date is inside the books, and records an
+`order_events` audit row. The required-cost migration fills a returned line from
+its option cost because the return already nets the sale and cost to zero, and
+fills unsold lines from their option cost; only delivered history waits for an
+explicit correction.
 **Accept:** every ledger report equals a direct sum of its ledger rows; the
 actual-profit report equals its order inputs, with line shares summing to the
 order and monthly overhead shares summing to the pool; earned counts
 confirmed-or-later orders by Dhaka order date, matching the dashboard; a delivery
-writes exactly one collection and one COGS row, and a return nets both to zero
-without double-counting stock; an inventory purchase never changes trading
-profit; period changes leave the all-time figures and marker untouched.
+writes exactly one collection and one COGS row; a return posts one sale return and
+one COGS return for the units that came back, restocks only the restocked units
+and never double-counts stock; a full return still nets the sale and cost to zero;
+actual profit uses net units, keeps damaged cost and the order's courier cost,
+spreads overhead over sold units only, includes returned orders and puts a fully
+returned parcel's courier and damaged cost in one "Returns & write-offs" row; an
+inventory purchase never changes trading profit; period changes leave the
+all-time figures and marker untouched.
 
 ### AC-02 · Expenses
 `/admin/expenses`: record a dated expense against one category and one money

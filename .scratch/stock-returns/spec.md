@@ -64,22 +64,22 @@ actual-profit report, so the courier bill and any written-off cost vanish.
 
 ## Acceptance Criteria
 
-- [ ] `opening_stock` is a non-cash, money-in ledger kind with a label and a
+- [x] `opening_stock` is a non-cash, money-in ledger kind with a label and a
       direction rule.
-- [ ] Starting the books accepts opening stock and writes an `opening_stock`
+- [x] Starting the books accepts opening stock and writes an `opening_stock`
       row at the go-live date.
-- [ ] An admin can record a stock purchase from the books page; it debits the
+- [x] An admin can record a stock purchase from the books page; it debits the
       chosen wallet and raises ledger stock value, but not trading profit.
-- [ ] The books page shows ledger stock value, catalog stock value and the
+- [x] The books page shows ledger stock value, catalog stock value and the
       difference.
-- [ ] An admin can record a return for any delivered/shipped order, one line at
+- [x] An admin can record a return for any delivered/shipped order, one line at
       a time, with a restocked quantity and a reason.
-- [ ] Returned units cannot exceed the ordered quantity across all returns.
-- [ ] Restocked units return to stock; damaged units do not.
-- [ ] `sale_return` and `cogs_return` are posted per return event, not per order.
-- [ ] A full return still nets the sale and cost to zero and sets the order to
+- [x] Returned units cannot exceed the ordered quantity across all returns.
+- [x] Restocked units return to stock; damaged units do not.
+- [x] `sale_return` and `cogs_return` are posted per return event, not per order.
+- [x] A full return still nets the sale and cost to zero and sets the order to
       `returned` once.
-- [ ] Actual profit uses net units, keeps damaged cost, keeps courier cost and
+- [x] Actual profit uses net units, keeps damaged cost, keeps courier cost and
       ignores overhead for fully returned orders.
-- [ ] The report includes returned orders and reconciles to the ledger.
-- [ ] `pnpm lint`, `pnpm typecheck`, `pnpm test` and `pnpm build` pass.
+- [x] The report includes returned orders and reconciles to the ledger.
+- [x] `pnpm lint`, `pnpm typecheck`, `pnpm test` and `pnpm build` pass.

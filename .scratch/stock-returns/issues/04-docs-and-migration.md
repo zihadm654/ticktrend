@@ -5,11 +5,11 @@ returns as line events, and the migration upgrades an existing store safely.
 
 **Blocked by:** 01, 02, 03
 
-**Status:** ready
+**Status:** done
 
-- [ ] ADR-0002 describes the implemented stock balance, not a future one.
-- [ ] GLOSSARY defines stock value, opening stock and return quantity.
-- [ ] `docs/SPEC.md` records the return and stock behaviour.
-- [ ] The migration adds the new enum value, return tables and checks without
+- [x] ADR-0002 describes the implemented stock balance, not a future one.
+- [x] GLOSSARY defines stock value, opening stock and return quantity.
+- [x] `docs/SPEC.md` records the return and stock behaviour.
+- [x] The migration adds the new enum value, return tables and checks without
       needing data the admin cannot supply.
-- [ ] Deploy docs mention the new migration and the stock setup step.
+- [x] Deploy docs mention the new migration and the stock setup step.
