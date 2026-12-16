@@ -9,9 +9,11 @@ import { EmptyState, PageHeader, Panel, Tag } from "@/components/admin/ui";
 import { BooksSetup, GoLiveDateForm } from "@/components/admin/books-setup";
 import { ReconcileOrders } from "@/components/admin/books-reconcile";
 import { CostCorrections } from "@/components/admin/cost-corrections";
+import { StockPurchaseForm } from "@/components/admin/stock-purchase";
 import { isAccountingEnabled } from "@/lib/accounting/availability";
 import {
   getAccountBalances,
+  getLedgerStockValue,
   getLifetimeProfit,
   getPeriodTotals,
   getStockAtCost,
@@ -96,6 +98,7 @@ export default async function BooksPage({
     totals,
     balances,
     stock,
+    ledgerStock,
     lifetimeProfit,
     holderShares,
     recent,
@@ -106,6 +109,7 @@ export default async function BooksPage({
     getPeriodTotals(period),
     getAccountBalances(period),
     getStockAtCost(),
+    getLedgerStockValue(),
     getLifetimeProfit(),
     listHolderShares(),
     listEntries({ period, limit: 25 }),
@@ -189,11 +193,6 @@ export default async function BooksPage({
           <span className="admin-kpi-hint">Order-derived, after courier and overhead</span>
         </div>
         <div className="admin-kpi static">
-          <span className="admin-kpi-label">Collected</span>
-          <strong className="admin-kpi-value">{formatMoney(totals.collected)}</strong>
-          <span className="admin-kpi-hint">Money that actually arrived</span>
-        </div>
-        <div className="admin-kpi static">
           <span className="admin-kpi-label">Cost of goods</span>
           <strong className="admin-kpi-value">{formatMoney(totals.cogs)}</strong>
           <span className="admin-kpi-hint">Frozen cost of delivered watches</span>
@@ -202,6 +201,11 @@ export default async function BooksPage({
           <span className="admin-kpi-label">Expenses</span>
           <strong className="admin-kpi-value">{formatMoney(totals.expenses)}</strong>
           <span className="admin-kpi-hint">Paid from a wallet in this period</span>
+        </div>
+        <div className="admin-kpi static">
+          <span className="admin-kpi-label">Collected</span>
+          <strong className="admin-kpi-value">{formatMoney(totals.collected)}</strong>
+          <span className="admin-kpi-hint">Money that actually arrived</span>
         </div>
       </div>
 
@@ -295,13 +299,23 @@ export default async function BooksPage({
 
         <Panel
           title="Stock at cost"
-          description="Reported separately from the ledger. Stock bought but unsold is cash that left a wallet and is not yet an expense."
+          description="The ledger figure is opening stock plus purchases, minus delivered cost, plus restocked returns. The catalog figure is today's option cost × quantity and legitimately differs after a cost edit."
         >
           <dl className="admin-config">
             <div>
-              <dt>Stock at cost</dt>
+              <dt>Stock value per the books</dt>
               <dd>
-                <strong>{formatMoney(stock.value)}</strong>
+                <strong>{formatMoney(ledgerStock)}</strong>
+              </dd>
+            </div>
+            <div>
+              <dt>Catalog value today</dt>
+              <dd>{formatMoney(stock.value)}</dd>
+            </div>
+            <div>
+              <dt>Difference</dt>
+              <dd className={stock.value === ledgerStock ? undefined : "admin-strong"}>
+                {formatMoney(stock.value - ledgerStock)}
               </dd>
             </div>
             <div>
@@ -309,6 +323,15 @@ export default async function BooksPage({
               <dd>{stock.units.toLocaleString("en-GB")}</dd>
             </div>
           </dl>
+          <StockPurchaseForm
+            accounts={accounts.map((account) => ({
+              id: account.id,
+              name: account.name,
+              kind: account.kind,
+              isActive: account.isActive,
+            }))}
+            today={today}
+          />
         </Panel>
       </div>
 
@@ -640,17 +663,21 @@ export default async function BooksPage({
 }
 
 async function OpeningPosition({ goLive }: { goLive: string }) {
-  const opening = await listEntries({ kinds: ["opening_balance", "opening_capital"], limit: 200 });
+  const opening = await listEntries({
+    kinds: ["opening_balance", "opening_capital", "opening_stock"],
+    limit: 200,
+  });
   const openingBalances = opening.entries.filter((entry) => entry.kind === "opening_balance");
+  const openingStock = opening.entries.filter((entry) => entry.kind === "opening_stock");
   const openingCapital = opening.entries.filter((entry) => entry.kind === "opening_capital");
 
   return (
     <Panel
       title="Opening position"
-      description={`The rows written on the go-live date, ${day(goLive)}. Opening balances move cash; opening capital does not.`}
+      description={`The rows written on the go-live date, ${day(goLive)}. Opening balances move cash; opening stock and opening capital are non-cash.`}
       actions={<TriangleAlert size={16} aria-hidden />}
     >
-      {openingBalances.length || openingCapital.length ? (
+      {openingBalances.length || openingStock.length || openingCapital.length ? (
         <div className="admin-table-card">
           <table className="admin-table admin-table-cards">
             <thead>
@@ -670,6 +697,17 @@ async function OpeningPosition({ goLive }: { goLive: string }) {
                   </td>
                 </tr>
               ))}
+              {openingStock.map((entry) => (
+                <tr key={entry.id}>
+                  <td data-label="What">Opening stock</td>
+                  <td data-label="Wallet">
+                    <span className="admin-muted">No money moved</span>
+                  </td>
+                  <td data-label="Amount" className="admin-strong admin-nowrap">
+                    {formatMoney(entry.amount)}
+                  </td>
+                </tr>
+              ))}
               {openingCapital.map((entry) => (
                 <tr key={entry.id}>
                   <td data-label="What">Opening capital · {entry.holderName ?? "Holder"}</td>
@@ -686,7 +724,8 @@ async function OpeningPosition({ goLive }: { goLive: string }) {
         </div>
       ) : (
         <EmptyState icon={<ReceiptText size={22} />} title="No opening position was recorded">
-          Every wallet started at zero. Later contributions can be recorded from a holder&apos;s page.
+          Every wallet and the stock room started at zero. Later purchases and contributions can be recorded from this
+          page and a holder&apos;s page.
         </EmptyState>
       )}
     </Panel>

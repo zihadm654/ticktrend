@@ -8,15 +8,16 @@ import type { LedgerDirection, LedgerEntryKind, MoneyAccountKind } from "@/db/sc
 
 /**
  * No money moved when these rows were written: the cost of goods is recognised
- * on delivery, and opening capital is the holders' claim on the position the
- * books began from, not a second deposit of the opening balances.
+ * on delivery, opening capital is the holders' claim on the position the books
+ * began from, and opening stock is the value of the shelves on day one.
  */
-export const NON_CASH_KINDS = ["cogs", "cogs_return", "opening_capital"] as const;
+export const NON_CASH_KINDS = ["cogs", "cogs_return", "opening_capital", "opening_stock"] as const;
 
 /** The direction an *original* entry of each kind may take. Reversals are exempt. */
 export const KIND_DIRECTIONS: Record<LedgerEntryKind, readonly LedgerDirection[]> = {
   opening_balance: ["in", "out"],
   opening_capital: ["in"],
+  opening_stock: ["in"],
   sale_collection: ["in"],
   sale_return: ["out"],
   cogs: ["out"],
@@ -34,6 +35,32 @@ export const COLLECTION_KINDS = ["sale_collection", "sale_return"] as const;
 
 /** The cost of watches delivered, net of returns and reversals. */
 export const COGS_KINDS = ["cogs", "cogs_return"] as const;
+
+/**
+ * Stock value is built from these rows. Purchases move cash out but raise the
+ * stock balance, so the signed cash direction is not the stock direction —
+ * `stockDelta` is the one place that mapping lives.
+ */
+export const STOCK_KINDS = ["opening_stock", "inventory_purchase", "cogs", "cogs_return"] as const;
+
+/** How one row changes stock value: purchases and returns add, COGS removes. */
+export function stockDelta(
+  kind: LedgerEntryKind,
+  direction: LedgerDirection,
+  amount: number,
+): number {
+  switch (kind) {
+    case "opening_stock":
+    case "cogs_return":
+      return direction === "in" ? amount : -amount;
+    case "inventory_purchase":
+      return direction === "out" ? amount : -amount;
+    case "cogs":
+      return direction === "out" ? -amount : amount;
+    default:
+      return 0;
+  }
+}
 
 /**
  * What trading profit is made of. Deliberately excludes opening balances,
@@ -65,6 +92,7 @@ const NON_CASH = new Set<LedgerEntryKind>(NON_CASH_KINDS);
 export const KIND_LABELS: Record<LedgerEntryKind, string> = {
   opening_balance: "Opening balance",
   opening_capital: "Opening capital",
+  opening_stock: "Opening stock",
   sale_collection: "Sale collection",
   sale_return: "Sale return",
   cogs: "Cost of goods",

@@ -56,6 +56,15 @@ export const expenseInputSchema = z.object({
 });
 export type ExpenseInput = z.infer<typeof expenseInputSchema>;
 
+/** A supplier payment that raises stock value instead of being an expense. */
+export const stockPurchaseInputSchema = z.object({
+  occurredAt: ledgerDate,
+  moneyAccountId: id,
+  amount: z.int().positive().max(2_147_483_647),
+  note: z.string().trim().max(1000).optional(),
+});
+export type StockPurchaseInput = z.infer<typeof stockPurchaseInputSchema>;
+
 export const expenseCategoryInputSchema = z.object({
   name: z.string().trim().min(1).max(80),
   isActive: z.boolean().optional(),
@@ -95,6 +104,8 @@ export type HolderMovementInput = z.infer<typeof holderMovementInputSchema>;
 /** The setup form: one line per money account and one opening capital per holder. */
 export const openingSetupSchema = z.object({
   goLiveDate: ledgerDate,
+  /** Value of the shelves on day one. Not cash; it sits beside opening capital. */
+  openingStock: z.int().min(0).max(2_147_483_647).default(0),
   balances: z
     .array(
       z.object({

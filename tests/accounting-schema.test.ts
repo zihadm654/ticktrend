@@ -54,6 +54,7 @@ test("every kind accepts only the directions and cash flag the ledger defines", 
   const allowed: Record<EntryInsert["kind"], EntryInsert["direction"][]> = {
     opening_balance: ["in", "out"],
     opening_capital: ["in"],
+    opening_stock: ["in"],
     sale_collection: ["in"],
     sale_return: ["out"],
     cogs: ["out"],
@@ -65,7 +66,7 @@ test("every kind accepts only the directions and cash flag the ledger defines", 
     profit_distribution: ["out"],
     adjustment: ["in", "out"],
   };
-  const nonCash = new Set<EntryInsert["kind"]>(["cogs", "cogs_return", "opening_capital"]);
+  const nonCash = new Set<EntryInsert["kind"]>(["cogs", "cogs_return", "opening_capital", "opening_stock"]);
   for (const [kind, directions] of Object.entries(allowed) as [EntryInsert["kind"], EntryInsert["direction"][]][]) {
     for (const direction of directions) {
       const [row] = await insertEntry({ kind, direction, affectsCash: !nonCash.has(kind) });

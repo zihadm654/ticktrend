@@ -147,6 +147,27 @@ test("COGS moves profit but not cash, and a supplier payment moves cash but not 
   assert.deepEqual(await ledger.getStockAtCost(), { value: 90_000, units: 5 });
 });
 
+test("ledger stock value adds stock and purchases and subtracts delivered cost", async () => {
+  await ledger.postEntry(entry({ kind: "opening_stock", direction: "in", amount: 50_000 }));
+  await ledger.postEntry(entry({ kind: "inventory_purchase", direction: "out", amount: 40_000 }));
+  await ledger.postEntry(entry({ kind: "cogs", direction: "out", amount: 30_000 }));
+  await ledger.postEntry(entry({ kind: "cogs_return", direction: "in", amount: 5_000 }));
+
+  assert.equal(await ledger.getLedgerStockValue(), 65_000);
+  assert.equal((await ledger.getPeriodTotals(period)).tradingProfit, -25_000);
+
+  const purchase = await ledger.postStockPurchase({
+    occurredAt: "2026-01-15",
+    moneyAccountId: CASH,
+    amount: 8_000,
+    actor: "fixture-admin",
+  });
+  assert.equal(purchase.kind, "inventory_purchase");
+  assert.equal(purchase.direction, "out");
+  assert.equal(await ledger.getLedgerStockValue(), 73_000);
+  assert.equal((await ledger.getPeriodTotals(period)).tradingProfit, -25_000, "stock remains outside profit");
+});
+
 test("a void keeps both rows and nets the affected total to zero", async () => {
   const expense = await ledger.postEntry(entry({ amount: 5_000, expenseCategoryId: CATEGORY }));
   assert.equal((await ledger.getPeriodTotals(period)).tradingProfit, -5_000);

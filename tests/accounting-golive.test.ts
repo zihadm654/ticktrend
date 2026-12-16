@@ -54,6 +54,7 @@ after(async () => {
 
 const setup = (overrides: Record<string, unknown> = {}) => ({
   goLiveDate: GO_LIVE,
+  openingStock: 0,
   balances: [
     { moneyAccountId: CASH, amount: 30_000 },
     { moneyAccountId: BKASH, amount: 12_000 },
@@ -100,6 +101,18 @@ test("starting the books writes the date and both sides of the opening position"
       [PARTNER, 4_000],
     ].sort(),
   );
+});
+
+test("opening stock is written at go-live as a non-cash asset", async () => {
+  const result = await ledger.startBooks(setup({ openingStock: 45_000 }));
+  const stock = result.entries.find((entry) => entry.kind === "opening_stock");
+  assert.ok(stock);
+  assert.equal(stock.occurredAt, GO_LIVE);
+  assert.equal(stock.direction, "in");
+  assert.equal(stock.amount, 45_000);
+  assert.equal(stock.affectsCash, false);
+  assert.equal(await ledger.getLedgerStockValue(), 45_000);
+  assert.equal((await ledger.getAccountBalances()).find((account) => account.id === CASH)!.balance, 30_000);
 });
 
 test("the setup cannot be saved twice, so opening balances are never duplicated", async () => {

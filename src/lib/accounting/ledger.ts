@@ -26,6 +26,7 @@ import {
   COLLECTION_KINDS,
   oppositeDirection,
   PROFIT_KINDS,
+  STOCK_KINDS,
   type ProfitKind,
 } from "./kinds";
 import {
@@ -35,9 +36,11 @@ import {
   ledgerIdSchema,
   ledgerPeriodSchema,
   openingSetupSchema,
+  stockPurchaseInputSchema,
   voidEntryInputSchema,
   type LedgerPeriod,
   type OpeningSetupInput,
+  type StockPurchaseInput,
 } from "./schema";
 import { getGoLiveDate, GO_LIVE_SETTING_KEY } from "./settings";
 import { ensureInitialShares, getShareAsOf } from "./shares";
@@ -229,7 +232,7 @@ export async function startBooks(
   input: OpeningSetupInput & { actor: string; note?: string },
 ): Promise<OpeningSetupResult> {
   assertAccountingEnabled();
-  const { goLiveDate, balances, capital } = openingSetupSchema.parse(input);
+  const { goLiveDate, openingStock, balances, capital } = openingSetupSchema.parse(input);
   const actor = ledgerEntryInputSchema.shape.actor.parse(input.actor);
   const note = ledgerEntryInputSchema.shape.note.parse(input.note);
 
@@ -280,6 +283,20 @@ export async function startBooks(
       affectsCash: true,
       moneyAccountId: line.moneyAccountId,
       note: note ?? "Opening balance",
+      actor,
+    });
+  }
+  if (openingStock > 0) {
+    rows.push({
+      occurredAt: goLiveDate,
+      kind: "opening_stock",
+      direction: "in",
+      amount: openingStock,
+      affectsCash: false,
+      // Stock is not cash, but every row names a wallet. The anchor exists only
+      // to satisfy that column; reports mark the row as non-cash.
+      moneyAccountId: anchor.id,
+      note: note ?? "Opening stock",
       actor,
     });
   }
@@ -439,6 +456,46 @@ export async function getStockAtCost(): Promise<StockAtCost> {
     })
     .from(productVariants);
   return { value: wholeTaka(row?.value), units: wholeTaka(row?.units) };
+}
+
+/**
+ * A supplier payment: cash leaves a wallet and stock value rises. It is not an
+ * expense, so it never touches trading profit — see ADR-0002.
+ */
+export async function postStockPurchase(
+  input: StockPurchaseInput & { actor: string },
+): Promise<typeof ledgerEntries.$inferSelect> {
+  assertAccountingEnabled();
+  const parsed = stockPurchaseInputSchema.parse(input);
+  return postEntry({
+    ...parsed,
+    kind: "inventory_purchase",
+    direction: "out",
+    actor: input.actor,
+  });
+}
+
+/**
+ * Stock value per the books: opening stock plus purchases, minus the cost of
+ * goods delivered, plus the cost of restocked returns. Purchases are money out
+ * but stock in, so the mapping is explicit rather than the cash sign.
+ */
+export async function getLedgerStockValue(): Promise<number> {
+  assertAccountingEnabled();
+  const [row] = await db
+    .select({
+      value: sql<string>`coalesce(sum(case
+        when ${ledgerEntries.kind} in ('opening_stock', 'cogs_return')
+          then (case when ${ledgerEntries.direction} = 'in' then ${ledgerEntries.amount} else -${ledgerEntries.amount} end)
+        when ${ledgerEntries.kind} = 'inventory_purchase'
+          then (case when ${ledgerEntries.direction} = 'out' then ${ledgerEntries.amount} else -${ledgerEntries.amount} end)
+        when ${ledgerEntries.kind} = 'cogs'
+          then (case when ${ledgerEntries.direction} = 'out' then -${ledgerEntries.amount} else ${ledgerEntries.amount} end)
+        else 0 end), 0)::bigint`,
+    })
+    .from(ledgerEntries)
+    .where(inArray(ledgerEntries.kind, [...STOCK_KINDS]));
+  return wholeTaka(row?.value);
 }
 
 export type LedgerEntryView = typeof ledgerEntries.$inferSelect & {

@@ -12,6 +12,7 @@ import { ownershipProblem } from "./distribution";
 import {
   postEntry,
   postDistribution as postDistributionEntries,
+  postStockPurchase,
   moveGoLiveDate as moveGoLiveDateEntry,
   startBooks,
   voidEntry,
@@ -35,6 +36,7 @@ import {
   idListSchema,
   ledgerIdSchema,
   openingSetupSchema,
+  stockPurchaseInputSchema,
 } from "./schema";
 
 /**
@@ -104,6 +106,22 @@ export async function voidExpense(id: string): Promise<ActionResult> {
     await voidEntry(id, { actor: user.id });
     refresh();
     return { ok: true, message: "Expense voided. Both rows stay in the history." };
+  } catch (error) {
+    return failure(error);
+  }
+}
+
+export async function createStockPurchase(input: unknown): Promise<ActionResult> {
+  const user = await requireAdmin();
+  if (!isAccountingEnabled()) return disabled;
+  if (!(await getGoLiveDate())) return notStarted;
+  const parsed = stockPurchaseInputSchema.safeParse(input);
+  if (!parsed.success) return validationFailure(parsed.error);
+  try {
+    const entry = await postStockPurchase({ ...parsed.data, actor: user.id });
+    refresh();
+    refreshBooks();
+    return { ok: true, message: "Stock purchase recorded. Cash left the wallet; stock value rose.", id: entry.id };
   } catch (error) {
     return failure(error);
   }

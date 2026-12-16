@@ -30,6 +30,7 @@ export function BooksSetup({
 }) {
   const router = useRouter();
   const [date, setDate] = useState(today);
+  const [openingStock, setOpeningStock] = useState("");
   const [balances, setBalances] = useState<Record<string, string>>({});
   const [capital, setCapital] = useState<Record<string, string>>({});
   const [result, setResult] = useState<ActionResult>();
@@ -46,6 +47,7 @@ export function BooksSetup({
     start(async () => {
       const response = await setupBooks({
         goLiveDate: date,
+        openingStock: Math.max(0, amountOf(openingStock)),
         balances: accounts.map((account) => ({
           moneyAccountId: account.id,
           amount: amountOf(balances[account.id]),
@@ -146,6 +148,46 @@ export function BooksSetup({
         <div className="admin-panel-head">
           <div>
             <h2>
+              <Wallet size={16} aria-hidden /> Opening stock
+            </h2>
+            <p>
+              What the watches already on the shelf cost the business on that day. This is an asset, not cash, and
+              not an expense: its cost becomes COGS only when a watch is delivered.
+            </p>
+          </div>
+        </div>
+        <div className="admin-form-grid">
+          <label className="admin-field">
+            <span>Stock at cost</span>
+            <span className="admin-input-affix">
+              <em>{storeConfig.currency.symbol}</em>
+              <input
+                type="number"
+                inputMode="numeric"
+                min={0}
+                step={1}
+                value={openingStock}
+                placeholder="0"
+                aria-label="Opening stock at cost"
+                aria-invalid={Boolean(errors.openingStock)}
+                onChange={(event) => setOpeningStock(event.target.value)}
+              />
+            </span>
+            {errors.openingStock ? (
+              <FieldError error={errors.openingStock} />
+            ) : (
+              <small className="admin-hint">
+                Leave zero if the shelves were empty. Later supplier payments are recorded from the books page.
+              </small>
+            )}
+          </label>
+        </div>
+      </section>
+
+      <section className="admin-panel">
+        <div className="admin-panel-head">
+          <div>
+            <h2>
               <CalendarDays size={16} aria-hidden /> Opening capital
             </h2>
             <p>
@@ -200,8 +242,12 @@ export function BooksSetup({
 
       <div className="admin-form-foot">
         <span className="admin-muted">
-          Opening cash <strong>{formatMoney(totalCash)}</strong> · capital <strong>{formatMoney(totalCapital)}</strong>
-          {totalCash !== totalCapital ? " — these need not match." : ""}
+          Opening cash <strong>{formatMoney(totalCash)}</strong> · stock{" "}
+          <strong>{formatMoney(Math.max(0, amountOf(openingStock)))}</strong> · capital{" "}
+          <strong>{formatMoney(totalCapital)}</strong>
+          {totalCash + Math.max(0, amountOf(openingStock)) !== totalCapital
+            ? " — capital is the holders' claim and need not match the assets."
+            : ""}
         </span>
         <button type="submit" className="admin-btn primary" disabled={pending || !ready}>
           {pending && <LoaderCircle size={15} className="admin-spin" />} Start the books

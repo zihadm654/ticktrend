@@ -27,7 +27,7 @@ export const caseMaterial = pgEnum("case_material", ["stainless_steel", "alloy",
 export const strapType = pgEnum("strap_type", ["leather", "steel", "mesh", "rubber", "silicone", "fabric"]);
 export const moneyAccountKind = pgEnum("money_account_kind", ["cash", "bkash", "nagad", "bank"]);
 export const ledgerEntryKind = pgEnum("ledger_entry_kind", [
-  "opening_balance", "opening_capital",
+  "opening_balance", "opening_capital", "opening_stock",
   "sale_collection", "sale_return", "cogs", "cogs_return", "inventory_purchase",
   "expense", "capital_contribution", "drawing", "profit_distribution", "adjustment",
 ]);
@@ -273,11 +273,11 @@ export const ledgerEntries = pgTable("ledger_entries", {
   index("ledger_entries_order_idx").on(t.orderId),
   index("ledger_entries_kind_idx").on(t.kind),
   check("ledger_entries_amount_check", sql`${t.amount} > 0`),
-  check("ledger_entries_affects_cash_check", sql`${t.affectsCash} = (${t.kind} NOT IN ('cogs', 'cogs_return', 'opening_capital'))`),
+  check("ledger_entries_affects_cash_check", sql`${t.affectsCash} = (${t.kind} NOT IN ('cogs', 'cogs_return', 'opening_capital', 'opening_stock'))`),
   // An original entry's direction is fixed by its kind. A reversal (reverses_id set) is the
   // same kind in the opposite direction, so it is exempt from that rule.
   check("ledger_entries_direction_check", sql`${t.reversesId} IS NOT NULL OR (${t.kind} IN ('opening_balance', 'adjustment'))
-    OR (${t.direction} = 'in' AND ${t.kind} IN ('opening_capital', 'sale_collection', 'cogs_return', 'capital_contribution'))
+    OR (${t.direction} = 'in' AND ${t.kind} IN ('opening_capital', 'opening_stock', 'sale_collection', 'cogs_return', 'capital_contribution'))
     OR (${t.direction} = 'out' AND ${t.kind} IN ('sale_return', 'cogs', 'inventory_purchase', 'expense', 'drawing', 'profit_distribution'))`),
 ]);
 
