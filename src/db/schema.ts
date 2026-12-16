@@ -173,6 +173,30 @@ export const orderItems = pgTable("order_items", {
 }, (t) => [index("order_items_order_idx").on(t.orderId), index("order_items_variant_idx").on(t.variantId),
   check("order_items_amounts_check", sql`${t.unitPrice} >= 0 AND ${t.quantity} > 0 AND ${t.lineTotal} = ${t.unitPrice}::bigint * ${t.quantity}`),
   check("order_items_cost_price_check", sql`${t.costPrice} >= 0`)]);
+/**
+ * One return event: a dated header plus the lines and quantities that came
+ * back. A return can be partial and can happen more than once per order.
+ */
+export const orderReturns = pgTable("order_returns", {
+  id: id(), orderId: text("order_id").notNull().references(() => orders.id, { onDelete: "cascade" }),
+  occurredAt: date("occurred_at").notNull(),
+  reason: text("reason"), actor: text("actor").notNull(), ...timestamps(),
+}, (t) => [index("order_returns_order_idx").on(t.orderId, t.occurredAt)]);
+export const orderReturnItems = pgTable("order_return_items", {
+  id: id(), returnId: text("return_id").notNull().references(() => orderReturns.id, { onDelete: "cascade" }),
+  orderItemId: text("order_item_id").notNull().references(() => orderItems.id, { onDelete: "cascade" }),
+  /** Units that came back. Never more than the quantity ordered across all returns. */
+  quantity: integer("quantity").notNull(),
+  /** Units fit for the shelf. The rest are damaged and stay a cost. */
+  restockedQuantity: integer("restocked_quantity").notNull(),
+  ...timestamps(),
+}, (t) => [
+  index("order_return_items_return_idx").on(t.returnId),
+  index("order_return_items_line_idx").on(t.orderItemId),
+  uniqueIndex("order_return_items_once_idx").on(t.returnId, t.orderItemId),
+  check("order_return_items_quantity_check", sql`${t.quantity} > 0`),
+  check("order_return_items_restocked_check", sql`${t.restockedQuantity} >= 0 AND ${t.restockedQuantity} <= ${t.quantity}`),
+]);
 export const orderEvents = pgTable("order_events", {
   id: id(), orderId: text("order_id").notNull().references(() => orders.id, { onDelete: "cascade" }), type: orderEventType("type").notNull(),
   fromStatus: orderStatus("from_status"), toStatus: orderStatus("to_status"), message: text("message"),
@@ -327,7 +351,7 @@ export const sandboxUploads = pgTable("sandbox_uploads", {
  */
 export const sandboxTables = [
   brands, collections, products, productVariants, productImages, features, productFeatures,
-  customers, orders, orderItems, orderEvents, banners, homepageSections, staticPages, settings,
+  customers, orders, orderItems, orderReturns, orderReturnItems, orderEvents, banners, homepageSections, staticPages, settings,
   coupons, reviews, sandboxUploads,
 ] as const;
 export const publicOnlyTables = [
@@ -350,8 +374,10 @@ export const productFeaturesRelations = relations(productFeatures, ({ one }) => 
 export const productVariantsRelations = relations(productVariants, ({ one, many }) => ({ product: one(products, { fields: [productVariants.productId], references: [products.id] }), orderItems: many(orderItems) }));
 export const productImagesRelations = relations(productImages, ({ one }) => ({ product: one(products, { fields: [productImages.productId], references: [products.id] }) }));
 export const customersRelations = relations(customers, ({ many }) => ({ orders: many(orders) }));
-export const ordersRelations = relations(orders, ({ one, many }) => ({ customer: one(customers, { fields: [orders.customerId], references: [customers.id] }), items: many(orderItems), events: many(orderEvents) }));
-export const orderItemsRelations = relations(orderItems, ({ one }) => ({ order: one(orders, { fields: [orderItems.orderId], references: [orders.id] }), variant: one(productVariants, { fields: [orderItems.variantId], references: [productVariants.id] }) }));
+export const ordersRelations = relations(orders, ({ one, many }) => ({ customer: one(customers, { fields: [orders.customerId], references: [customers.id] }), items: many(orderItems), returns: many(orderReturns), events: many(orderEvents) }));
+export const orderItemsRelations = relations(orderItems, ({ one, many }) => ({ order: one(orders, { fields: [orderItems.orderId], references: [orders.id] }), variant: one(productVariants, { fields: [orderItems.variantId], references: [productVariants.id] }), returnItems: many(orderReturnItems) }));
+export const orderReturnsRelations = relations(orderReturns, ({ one, many }) => ({ order: one(orders, { fields: [orderReturns.orderId], references: [orders.id] }), items: many(orderReturnItems) }));
+export const orderReturnItemsRelations = relations(orderReturnItems, ({ one }) => ({ orderReturn: one(orderReturns, { fields: [orderReturnItems.returnId], references: [orderReturns.id] }), orderItem: one(orderItems, { fields: [orderReturnItems.orderItemId], references: [orderItems.id] }) }));
 export const orderEventsRelations = relations(orderEvents, ({ one }) => ({ order: one(orders, { fields: [orderEvents.orderId], references: [orders.id] }) }));
 export const reviewsRelations = relations(reviews, ({ one }) => ({ product: one(products, { fields: [reviews.productId], references: [products.id] }) }));
 export const userRelations = relations(user, ({ many }) => ({ sessions: many(session), accounts: many(account) }));

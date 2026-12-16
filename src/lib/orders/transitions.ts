@@ -8,6 +8,7 @@ import {
   type OrderStatus,
 } from "@/db/schema";
 import { isAccountingEnabled } from "@/lib/accounting/availability";
+import { ADMIN_TIME_ZONE } from "@/lib/admin/format";
 
 import { ORDER_TRANSITIONS } from "./matrix";
 export { ORDER_TRANSITIONS } from "./matrix";
@@ -67,8 +68,7 @@ export async function transitionOrderInTransaction(
     throw new Error("Courier name and tracking ID are required.");
 
   const confirming = order.status === "pending" && to === "confirmed";
-  const restoring =
-    (to === "cancelled" && order.status !== "pending") || to === "returned";
+  const restoring = to === "cancelled" && order.status !== "pending";
   const occurredAt = details.occurredAt ?? new Date();
   const accounting = isAccountingEnabled() && details.accounting !== false;
   if (accounting && confirming) {
@@ -124,6 +124,30 @@ export async function transitionOrderInTransaction(
         );
     }
   }
+  // A return records the remaining units, restocks the fit ones and posts the
+  // matching ledger rows. The explicit return action may already have recorded
+  // every unit, in which case there is nothing left to do here.
+  if (to === "returned") {
+    const { listReturnableLines, recordReturnInTransaction } = await import("./returns");
+    const remaining = (await listReturnableLines(tx, orderId)).filter((line) => line.remaining > 0);
+    if (remaining.length) {
+      await recordReturnInTransaction(
+        tx,
+        order,
+        remaining.map((line) => ({
+          orderItemId: line.orderItemId,
+          quantity: line.remaining,
+          restockedQuantity: line.remaining,
+        })),
+        {
+          occurredAt: occurredAt.toLocaleDateString("en-CA", { timeZone: ADMIN_TIME_ZONE }),
+          reason: details.message,
+          actor: details.actor,
+          accounting: details.accounting,
+        },
+      );
+    }
+  }
   const [updated] = await tx
     .update(orders)
     .set({
@@ -157,10 +181,6 @@ export async function transitionOrderInTransaction(
   if (accounting && to === "delivered") {
     const { postOrderDelivered } = await import("@/lib/accounting/orders");
     await postOrderDelivered(tx, updated, details.actor, occurredAt);
-  }
-  if (accounting && to === "returned") {
-    const { postOrderReturned } = await import("@/lib/accounting/orders");
-    await postOrderReturned(tx, updated, details.actor, occurredAt);
   }
   return updated;
 }

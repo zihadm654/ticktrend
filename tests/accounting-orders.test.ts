@@ -12,6 +12,8 @@ import {
   moneyAccounts,
   orderEvents,
   orderItems,
+  orderReturnItems,
+  orderReturns,
   orders,
   productVariants,
   products,
@@ -27,6 +29,7 @@ import { storeConfig } from "../store.config";
 let database: typeof import("../src/db");
 let ledger: typeof import("../src/lib/accounting/ledger");
 let accountingOrders: typeof import("../src/lib/accounting/orders");
+let returns: typeof import("../src/lib/orders/returns");
 let helpers: typeof import("../src/lib/orders/transitions");
 const project = process.cwd();
 let temporary: string;
@@ -38,6 +41,8 @@ const KNOWN = "orders-known";
 const UNKNOWN = "orders-unknown";
 const GO_LIVE = "2020-01-01";
 const actor = { actor: "fixture-admin" };
+const dhakaToday = () =>
+  new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Dhaka" });
 
 before(async () => {
   temporary = mkdtempSync(join(tmpdir(), "ttf-accounting-orders-"));
@@ -47,6 +52,7 @@ before(async () => {
   database = await import("../src/db");
   ledger = await import("../src/lib/accounting/ledger");
   accountingOrders = await import("../src/lib/accounting/orders");
+  returns = await import("../src/lib/orders/returns");
   helpers = await import("../src/lib/orders/transitions");
   await migrate(database.db, { migrationsFolder: join(project, "src/db/migrations") });
   // Model the upgrade path: a store that still has uncosted options and
@@ -244,6 +250,142 @@ test("a return nets the sale and its cost to zero and restores stock once", asyn
   assert.equal(await stockOf(KNOWN), deliveredStock + 1);
   await assert.rejects(helpers.transitionOrder(order.id, "returned", actor));
   assert.equal(await stockOf(KNOWN), deliveredStock + 1);
+});
+
+test("a partial return refunds only the returned units and restocks only the fit ones", async () => {
+  const order = await pendingOrder("cod", [{ variantId: KNOWN, quantity: 2 }]);
+  await deliver(order.id);
+  const [line] = await database.db
+    .select()
+    .from(orderItems)
+    .where(eq(orderItems.orderId, order.id));
+  const deliveredStock = await stockOf(KNOWN);
+
+  const result = await returns.recordOrderReturn(order.id, {
+    occurredAt: dhakaToday(),
+    reason: "Customer kept one",
+    lines: [{ orderItemId: line.id, quantity: 1, restockedQuantity: 1 }],
+    actor: "fixture-admin",
+  });
+
+  assert.equal(result.fullyReturned, false);
+  assert.equal(result.saleReturn, 10_000, "a partial return keeps the delivery fee");
+  assert.equal(result.cogsReturn, 6_000);
+  assert.equal(await stockOf(KNOWN), deliveredStock + 1);
+  const rows = await rowsFor(order.id);
+  assert.equal(rows.filter((row) => row.kind === "sale_return").length, 1);
+  assert.equal(rows.filter((row) => row.kind === "sale_return")[0].amount, 10_000);
+  assert.equal(rows.filter((row) => row.kind === "cogs_return")[0].amount, 6_000);
+
+  const [saved] = await database.db.select().from(orders).where(eq(orders.id, order.id));
+  assert.equal(saved.status, "delivered");
+  const [header] = await database.db
+    .select()
+    .from(orderReturns)
+    .where(eq(orderReturns.orderId, order.id));
+  assert.equal(header.reason, "Customer kept one");
+  const items = await database.db
+    .select()
+    .from(orderReturnItems)
+    .where(eq(orderReturnItems.returnId, header.id));
+  assert.equal(items.length, 1);
+  assert.equal(items[0].quantity, 1);
+  assert.equal(items[0].restockedQuantity, 1);
+
+  const events = await database.db
+    .select()
+    .from(orderEvents)
+    .where(eq(orderEvents.orderId, order.id));
+  assert.ok(
+    events.some((event) => /1 × Fixture Watch \(Standard\), 1 restocked/.test(event.message ?? "")),
+  );
+});
+
+test("returning the last unit refunds the delivery fee and closes the order once", async () => {
+  const order = await pendingOrder("cod", [{ variantId: KNOWN, quantity: 2 }]);
+  await deliver(order.id);
+  const [line] = await database.db
+    .select()
+    .from(orderItems)
+    .where(eq(orderItems.orderId, order.id));
+  const deliveredStock = await stockOf(KNOWN);
+
+  await returns.recordOrderReturn(order.id, {
+    occurredAt: dhakaToday(),
+    lines: [{ orderItemId: line.id, quantity: 1, restockedQuantity: 1 }],
+    actor: "fixture-admin",
+  });
+  const last = await returns.recordOrderReturn(order.id, {
+    occurredAt: dhakaToday(),
+    lines: [{ orderItemId: line.id, quantity: 1, restockedQuantity: 1 }],
+    actor: "fixture-admin",
+  });
+
+  assert.equal(last.fullyReturned, true);
+  const rows = await rowsFor(order.id);
+  const saleReturns = rows
+    .filter((row) => row.kind === "sale_return")
+    .reduce((total, row) => total + row.amount, 0);
+  const cogsReturns = rows
+    .filter((row) => row.kind === "cogs_return")
+    .reduce((total, row) => total + row.amount, 0);
+  assert.equal(saleReturns, order.total);
+  assert.equal(cogsReturns, 12_000);
+  assert.equal(await stockOf(KNOWN), deliveredStock + 2);
+  const [saved] = await database.db.select().from(orders).where(eq(orders.id, order.id));
+  assert.equal(saved.status, "returned");
+});
+
+test("a damaged return restocks nothing and keeps its cost", async () => {
+  const order = await pendingOrder("cod", [{ variantId: KNOWN, quantity: 1 }]);
+  await deliver(order.id);
+  const [line] = await database.db
+    .select()
+    .from(orderItems)
+    .where(eq(orderItems.orderId, order.id));
+  const deliveredStock = await stockOf(KNOWN);
+
+  const result = await returns.recordOrderReturn(order.id, {
+    occurredAt: dhakaToday(),
+    reason: "Broken in transit",
+    lines: [{ orderItemId: line.id, quantity: 1, restockedQuantity: 0 }],
+    actor: "fixture-admin",
+  });
+
+  assert.equal(result.fullyReturned, true);
+  assert.equal(result.saleReturn, order.total, "the failed parcel still refunds delivery");
+  assert.equal(result.cogsReturn, 0, "a damaged watch does not give its cost back");
+  assert.equal(await stockOf(KNOWN), deliveredStock);
+  const rows = await rowsFor(order.id);
+  assert.equal(rows.filter((row) => row.kind === "cogs_return").length, 0);
+  assert.equal(
+    rows.filter((row) => row.kind === "cogs").reduce((total, row) => total + row.amount, 0),
+    6_000,
+    "the lost cost stays in COGS",
+  );
+});
+
+test("a return cannot exceed the units ordered and leaves no rows behind", async () => {
+  const order = await pendingOrder("cod", [{ variantId: KNOWN, quantity: 2 }]);
+  await deliver(order.id);
+  const [line] = await database.db
+    .select()
+    .from(orderItems)
+    .where(eq(orderItems.orderId, order.id));
+  const deliveredStock = await stockOf(KNOWN);
+
+  await assert.rejects(
+    returns.recordOrderReturn(order.id, {
+      occurredAt: dhakaToday(),
+      lines: [{ orderItemId: line.id, quantity: 3, restockedQuantity: 3 }],
+      actor: "fixture-admin",
+    }),
+    /only 2 left to return/,
+  );
+
+  assert.deepEqual(await returns.getOrderReturns(order.id), []);
+  assert.equal(await stockOf(KNOWN), deliveredStock);
+  assert.equal((await rowsFor(order.id)).filter((row) => row.kind === "sale_return").length, 0);
 });
 
 test("cancelling before delivery posts nothing", async () => {

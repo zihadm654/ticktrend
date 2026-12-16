@@ -69,7 +69,7 @@ export async function freezeOrderCosts(
       .where(eq(orderItems.id, cost.id));
 }
 
-async function accountFor(tx: DbTransaction, method: OrderRow["paymentMethod"]) {
+export async function paymentAccountFor(tx: DbTransaction, method: OrderRow["paymentMethod"]) {
   const kind = PAYMENT_ACCOUNT[method];
   const [account] = await tx
     .select({ id: moneyAccounts.id })
@@ -159,7 +159,7 @@ export async function postOrderDelivered(
   const needsCogs = cost > 0 && !live.has("cogs");
   if (!needsCollection && !needsCogs) return { collections: 0, cogs: 0 };
 
-  const account = await accountFor(tx, order.paymentMethod);
+  const account = await paymentAccountFor(tx, order.paymentMethod);
   const date = entryDate(occurredAt);
   if (needsCollection) {
     await postEntryInTransaction(tx, {
@@ -544,7 +544,7 @@ export async function correctLineCost(input: {
     const goLive = await getGoLiveDate(tx);
     let ledgerEntryId: string | null = null;
     if (item.status === "delivered" && goLive && date >= goLive && amount > 0) {
-      const account = await accountFor(tx, item.paymentMethod);
+      const account = await paymentAccountFor(tx, item.paymentMethod);
       const entry = await postEntryInTransaction(tx, {
         occurredAt: date,
         kind: "cogs",

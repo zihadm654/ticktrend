@@ -57,6 +57,13 @@
       "when": 1797396926348,
       "tag": "0007_misty_iceman",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1797397291756,
+      "tag": "0008_slippery_ezekiel",
+      "breakpoints": true
     }
   ]
 }

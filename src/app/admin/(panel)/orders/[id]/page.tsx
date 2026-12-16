@@ -37,6 +37,8 @@ import {
   TimelineComposer,
   VerifyPayment,
 } from "@/components/admin/order-controls";
+import { OrderReturns } from "@/components/admin/order-returns";
+import { getOrderReturns, listReturnableLines } from "@/lib/orders/returns";
 import { Avatar, PageHeader, Panel, StatusBadge, Tag } from "@/components/admin/ui";
 import { storeConfig } from "../../../../../../store.config";
 export default async function Order({
@@ -87,6 +89,17 @@ export default async function Order({
       })
     : null;
   const actualLines = new Map(actual?.lines.map((line) => [line.id, line]) ?? []);
+  const returnable = o.status === "shipped" || o.status === "delivered";
+  const [returnLines, returns] = returnable
+    ? await Promise.all([listReturnableLines(db, o.id), getOrderReturns(o.id)])
+    : [[], []];
+  const returnedByLine = new Map<string, number>();
+  for (const entry of returns)
+    for (const item of entry.items)
+      returnedByLine.set(
+        item.orderItemId,
+        (returnedByLine.get(item.orderItemId) ?? 0) + item.quantity,
+      );
   return (
     <>
       <PageHeader
@@ -161,6 +174,9 @@ export default async function Order({
                     </span>
                     <span className="admin-line-qty">
                       {i.quantity} × {formatMoney(i.unitPrice)}
+                      {returnedByLine.get(i.id) ? (
+                        <small className="admin-muted"> · {returnedByLine.get(i.id)} returned</small>
+                      ) : null}
                     </span>
                     <strong className="admin-line-total">{formatMoney(i.lineTotal)}</strong>
                   </li>
@@ -247,6 +263,21 @@ export default async function Order({
               </p>
             )}
           </Panel>
+
+          {returnable ? (
+            <Panel
+              title="Returns"
+              description="Record the units that came back. Restocked units return to stock; damaged units stay out and keep their cost."
+              actions={<Tag tone="info">Line-level</Tag>}
+            >
+              <OrderReturns
+                orderId={o.id}
+                today={new Date().toLocaleDateString("en-CA", { timeZone: ADMIN_TIME_ZONE })}
+                lines={returnLines}
+                returns={returns}
+              />
+            </Panel>
+          ) : null}
 
           <Panel title="Timeline" description="Status changes, calls and notes, newest first">
             <TimelineComposer order={o} />

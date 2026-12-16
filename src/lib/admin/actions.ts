@@ -16,6 +16,7 @@ import {
 } from "./schema";
 import { saveProductRecord } from "./catalog";
 import { transitionOrder } from "@/lib/orders/transitions";
+import { recordOrderReturn, returnInputSchema } from "@/lib/orders/returns";
 import { notifyTestPing } from "@/lib/notify";
 import { env } from "@/lib/env";
 import { hasDeliveredPurchase } from "@/lib/reviews/server";
@@ -42,7 +43,7 @@ function failure(error: unknown): ActionResult {
   return {
     ok: false,
     message:
-      /^(Product not found|A variant|Stock changed|A removed|Order not found|Invalid order|Insufficient stock|Cannot confirm|An ordered|A cancellation|Courier name|A transition|No active \w+ money account)/.test(
+      /^(Product not found|A variant|Stock changed|A removed|Order not found|Order line not found|Invalid order|Insufficient stock|Cannot confirm|Cannot return|An ordered|A cancellation|Courier name|A transition|No active \w+ money account|Only a delivered or shipped order|Restocked units|A return needs)/.test(
         message,
       )
         ? message
@@ -344,6 +345,31 @@ export async function updateOrder(
     return failure(error);
   }
 }
+export async function recordReturn(
+  orderId: string,
+  input: unknown,
+): Promise<ActionResult> {
+  const admin = await requireAdmin();
+  if (!validId(orderId)) return invalidRequest;
+  const parsed = returnInputSchema.safeParse(input);
+  if (!parsed.success) return validationFailure(parsed.error);
+  try {
+    const result = await recordOrderReturn(orderId, {
+      ...parsed.data,
+      actor: admin.id,
+    });
+    refresh();
+    return {
+      ok: true,
+      message: result.fullyReturned
+        ? "Return recorded. Every unit is back, so the order is closed as returned."
+        : "Return recorded. The rest of the order stays delivered.",
+    };
+  } catch (error) {
+    return failure(error);
+  }
+}
+
 export async function testNotification(): Promise<ActionResult> {
   await requireAdmin();
   if (env.DEMO_MODE) return { ok: false, message: "Test notifications are turned off in the demo." };

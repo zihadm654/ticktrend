@@ -119,7 +119,9 @@ test("a delivered order can be returned once and deleted products leave order sn
   await database.db.delete(productVariants).where(eq(productVariants.id, item.id));
   const [snapshot] = await database.db.select().from(orderItems).where(eq(orderItems.orderId, order.id));
   assert.equal(snapshot.variantId, null); assert.equal(snapshot.productName, "Frozen product"); assert.equal(snapshot.lineTotal, 100);
-  assert.equal((await timeline(order.id)).length, 6);
+  const events = await timeline(order.id);
+  assert.equal(events.length, 7);
+  assert.ok(events.some((event) => event.type === "system" && /Return recorded/.test(event.message ?? "")));
 });
 test("empty and deleted-variant orders cannot be confirmed", async () => {
   const empty = await pending([]);
