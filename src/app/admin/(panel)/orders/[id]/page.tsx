@@ -166,6 +166,9 @@ export default async function Order({
                           {i.costPrice === null
                             ? "Cost correction required"
                             : `${formatMoney(i.costPrice)} purchase cost per unit`}
+                          {line
+                            ? ` · ${line.soldUnits} sold${line.damagedUnits ? `, ${line.damagedUnits} damaged` : ""}`
+                            : ""}
                           {line && line.productCost !== null
                             ? ` · ${formatMoney(line.courierShare)} courier · ${formatMoney(line.overheadShare)} overhead · ${formatMoney(line.actualProfit ?? 0)} actual profit`
                             : ""}
@@ -207,6 +210,15 @@ export default async function Order({
               <>
                 <dl className="admin-totals">
                   <div>
+                    <dt>Units</dt>
+                    <dd>
+                      {actual.soldUnits} sold
+                      {actual.returnedUnits
+                        ? ` · ${actual.returnedUnits} returned (${actual.restockedUnits} restocked, ${actual.damagedUnits} damaged)`
+                        : ""}
+                    </dd>
+                  </div>
+                  <div>
                     <dt>Paid by customer</dt>
                     <dd>{formatMoney(actual.revenue)}</dd>
                   </div>
@@ -219,7 +231,7 @@ export default async function Order({
                     <dd>{actual.productCost === null ? "Correction required" : formatMoney(actual.productCost)}</dd>
                   </div>
                   <div>
-                    <dt>Delivery fee charged</dt>
+                    <dt>Delivery fee kept</dt>
                     <dd>{formatMoney(actual.deliveryFee)}</dd>
                   </div>
                   <div>
@@ -236,9 +248,9 @@ export default async function Order({
                   </div>
                 </dl>
                 <p className="admin-muted">
-                  Actual profit uses what the customer paid, the frozen purchase cost, this order&apos;s courier cost
-                  and its share of the delivery month&apos;s overhead. The ledger&apos;s trading profit and owner shares
-                  are unchanged.
+                  Actual profit uses what the customer kept paying, the frozen cost of units the shop no longer owns,
+                  this order&apos;s courier cost and its share of the delivery month&apos;s overhead. Overhead is
+                  spread over sold units only. The ledger&apos;s trading profit and owner shares are unchanged.
                 </p>
                 {actual.correctionNeeded ? (
                   <div className="admin-callout" data-tone="warn">
@@ -249,9 +261,23 @@ export default async function Order({
                     </p>
                   </div>
                 ) : null}
-                {o.status === "returned" ? (
+                {actual.fullyReturned ? (
                   <div className="admin-callout" data-tone="info">
-                    <p>Returned order — the sale and its cost cancel, so actual profit is zero.</p>
+                    <p>
+                      Every unit came back{actual.restockedUnits === actual.returnedUnits
+                        ? " and returned to stock"
+                        : ` (${actual.damagedUnits} damaged, ${actual.restockedUnits} restocked)`}
+                      . The sale and restocked cost cancel, but the courier bill
+                      {actual.damagedUnits > 0 ? " and damaged cost" : ""} remain, so actual profit is negative.
+                    </p>
+                  </div>
+                ) : actual.returnedUnits > 0 ? (
+                  <div className="admin-callout" data-tone="info">
+                    <p>
+                      {actual.returnedUnits} of {actual.totalUnits} units came back
+                      {actual.damagedUnits > 0 ? `, ${actual.damagedUnits} of them damaged` : ""}. Only the sold units
+                      keep their sales and overhead; the order keeps its courier cost.
+                    </p>
                   </div>
                 ) : null}
               </>

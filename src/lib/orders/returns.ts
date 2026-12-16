@@ -356,7 +356,26 @@ export async function getOrderReturns(orderId: string): Promise<OrderReturnView[
   }));
 }
 
-/** Units returned on each line, for the profit calculation. */
-export async function getReturnedQuantities(orderId: string): Promise<Map<string, number>> {
-  return returnedQuantities(db, orderId);
+/** Units returned and restocked on each line, for the profit calculation. */
+export type ReturnQuantities = { returned: number; restocked: number };
+
+export async function getReturnQuantities(
+  orderId: string,
+): Promise<Map<string, ReturnQuantities>> {
+  const rows = await db
+    .select({
+      orderItemId: orderReturnItems.orderItemId,
+      returned: sql<string>`coalesce(sum(${orderReturnItems.quantity}), 0)::int`,
+      restocked: sql<string>`coalesce(sum(${orderReturnItems.restockedQuantity}), 0)::int`,
+    })
+    .from(orderReturnItems)
+    .innerJoin(orderReturns, eq(orderReturnItems.returnId, orderReturns.id))
+    .where(eq(orderReturns.orderId, orderId))
+    .groupBy(orderReturnItems.orderItemId);
+  return new Map(
+    rows.map((row) => [
+      row.orderItemId,
+      { returned: Number(row.returned), restocked: Number(row.restocked) },
+    ]),
+  );
 }

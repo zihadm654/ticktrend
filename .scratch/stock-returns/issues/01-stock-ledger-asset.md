@@ -6,15 +6,15 @@ current cost.
 
 **Blocked by:** None
 
-**Status:** ready
+**Status:** done
 
-- [ ] `opening_stock` is a non-cash, money-in ledger kind with a label.
-- [ ] `startBooks` accepts opening stock and writes an `opening_stock` row at
+- [x] `opening_stock` is a non-cash, money-in ledger kind with a label.
+- [x] `startBooks` accepts opening stock and writes an `opening_stock` row at
       go-live.
-- [ ] A `postStockPurchase` helper writes one `inventory_purchase` row and
+- [x] A `postStockPurchase` helper writes one `inventory_purchase` row and
       refuses a date before go-live.
-- [ ] `getLedgerStockValue()` returns `opening_stock + purchases − cogs +
+- [x] `getLedgerStockValue()` returns `opening_stock + purchases − cogs +
       cogs_return`.
-- [ ] The books page shows ledger stock, catalog stock and the difference, and
+- [x] The books page shows ledger stock, catalog stock and the difference, and
       has a stock purchase form.
-- [ ] Tests cover the stock maths and that a purchase is not profit.
+- [x] Tests cover the stock maths and that a purchase is not profit.

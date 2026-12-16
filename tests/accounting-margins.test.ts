@@ -17,6 +17,8 @@ import {
   moneyAccounts,
   orderEvents,
   orderItems,
+  orderReturnItems,
+  orderReturns,
   orders,
   settings,
 } from "../src/db/schema";
@@ -45,6 +47,8 @@ before(async () => {
 beforeEach(async () => {
   await database.db.delete(ledgerEntries);
   await database.db.delete(expenseCategories);
+  await database.db.delete(orderReturnItems);
+  await database.db.delete(orderReturns);
   await database.db.delete(orderEvents);
   await database.db.delete(orderItems);
   await database.db.delete(orders);
@@ -142,7 +146,7 @@ test("discount is split by line value while delivery, courier and overhead split
   );
 });
 
-test("a returned order reports zero actual profit", () => {
+test("a returned order keeps the courier bill it cannot recover", () => {
   const actual = calculateOrderActualProfit(
     {
       subtotal: 5_000,
@@ -156,10 +160,101 @@ test("a returned order reports zero actual profit", () => {
   );
 
   assert.equal(actual.returned, true);
-  assert.equal(actual.revenue, 0);
+  assert.equal(actual.fullyReturned, true);
+  assert.equal(actual.soldUnits, 0);
+  assert.equal(actual.returnedUnits, 2);
+  assert.equal(actual.restockedUnits, 2);
+  assert.equal(actual.revenue, 0, "the delivery fee comes back with the parcel");
   assert.equal(actual.productCost, 0);
-  assert.equal(actual.actualProfit, 0);
+  assert.equal(actual.overhead, 0, "a fully returned order carries no overhead");
+  assert.equal(actual.writeOff, 80);
+  assert.equal(actual.actualProfit, -80);
   assert.ok(actual.lines.every((item) => item.actualProfit === 0));
+});
+
+test("a partial return counts sold units and keeps the delivery fee", () => {
+  const actual = calculateOrderActualProfit({
+    subtotal: 10_000,
+    discount: 0,
+    deliveryFee: 200,
+    courierCost: 120,
+    overhead: 1_000,
+    lines: [
+      line({
+        quantity: 2,
+        unitPrice: 5_000,
+        lineTotal: 10_000,
+        costPrice: 3_000,
+        returnedQuantity: 1,
+        restockedQuantity: 1,
+      }),
+    ],
+  });
+
+  assert.equal(actual.soldUnits, 1);
+  assert.equal(actual.returnedUnits, 1);
+  assert.equal(actual.restockedUnits, 1);
+  assert.equal(actual.damagedUnits, 0);
+  assert.equal(actual.fullyReturned, false);
+  assert.equal(actual.productSales, 5_000);
+  assert.equal(actual.productCost, 3_000, "a restocked unit gives its cost back");
+  assert.equal(actual.deliveryFee, 200);
+  assert.equal(actual.actualProfit, 1_080);
+  assert.equal(actual.lines[0].actualUnitCost, 4_120);
+});
+
+test("a damaged return keeps its cost and stays a loss", () => {
+  const actual = calculateOrderActualProfit({
+    subtotal: 10_000,
+    discount: 0,
+    deliveryFee: 200,
+    courierCost: 120,
+    overhead: 1_000,
+    lines: [
+      line({
+        quantity: 2,
+        unitPrice: 5_000,
+        lineTotal: 10_000,
+        costPrice: 3_000,
+        returnedQuantity: 1,
+        restockedQuantity: 0,
+      }),
+    ],
+  });
+
+  assert.equal(actual.damagedUnits, 1);
+  assert.equal(actual.productCost, 6_000, "sold and damaged units both cost money");
+  assert.equal(actual.actualProfit, -1_920);
+});
+
+test("a fully returned order with a damaged unit carries the write-off", () => {
+  const actual = calculateOrderActualProfit({
+    subtotal: 10_000,
+    discount: 0,
+    deliveryFee: 200,
+    courierCost: 80,
+    overhead: 1_000,
+    lines: [
+      line({
+        quantity: 2,
+        unitPrice: 5_000,
+        lineTotal: 10_000,
+        costPrice: 1_500,
+        returnedQuantity: 2,
+        restockedQuantity: 1,
+      }),
+    ],
+  });
+
+  assert.equal(actual.fullyReturned, true);
+  assert.equal(actual.soldUnits, 0);
+  assert.equal(actual.restockedUnits, 1);
+  assert.equal(actual.damagedUnits, 1);
+  assert.equal(actual.productCost, 1_500);
+  assert.equal(actual.revenue, 0);
+  assert.equal(actual.overhead, 0);
+  assert.equal(actual.writeOff, 1_580);
+  assert.equal(actual.actualProfit, -1_580);
 });
 
 test("a legacy line with no frozen cost is incomplete, never valued at zero", () => {
@@ -290,6 +385,30 @@ async function addOrder(input: {
   return orderId;
 }
 
+async function addReturn(
+  orderId: string,
+  lines: { index: number; quantity: number; restockedQuantity: number }[],
+  occurredAt = "2026-03-20",
+) {
+  const items = await database.db
+    .select()
+    .from(orderItems)
+    .where(eq(orderItems.orderId, orderId))
+    .orderBy(orderItems.id);
+  const [header] = await database.db
+    .insert(orderReturns)
+    .values({ orderId, occurredAt, actor: "fixture-admin", reason: "Fixture return" })
+    .returning();
+  await database.db.insert(orderReturnItems).values(
+    lines.map((line) => ({
+      returnId: header.id,
+      orderItemId: items[line.index].id,
+      quantity: line.quantity,
+      restockedQuantity: line.restockedQuantity,
+    })),
+  );
+}
+
 test("the report allocates monthly overhead by units and reconciles delivery cost", async () => {
   await addExpense({ category: "Rent", isOverhead: true, amount: 3_000, occurredAt: "2026-03-02" });
   await addExpense({ category: "Courier", isOverhead: false, amount: 1_000, occurredAt: "2026-03-03" });
@@ -374,6 +493,62 @@ test("the report allocates monthly overhead by units and reconciles delivery cos
   });
   assert.equal(single.overhead, 2_000);
   assert.equal(single.actualProfit, 2_080);
+});
+
+test("the report nets partial returns and keeps a returned parcel's loss visible", async () => {
+  await addExpense({ category: "Rent", isOverhead: true, amount: 1_000, occurredAt: "2026-03-02" });
+  const partial = await addOrder({
+    deliveredAt: "2026-03-05T10:00:00Z",
+    deliveryFee: 200,
+    courierCost: 120,
+    lines: [{ productName: "Atlas", variantLabel: "Steel", unitPrice: 5_000, quantity: 2, costPrice: 3_000 }],
+  });
+  await addReturn(partial, [{ index: 0, quantity: 1, restockedQuantity: 1 }]);
+  const full = await addOrder({
+    deliveredAt: "2026-03-10T10:00:00Z",
+    status: "returned",
+    returnedAt: "2026-03-20T10:00:00Z",
+    deliveryFee: 100,
+    courierCost: 50,
+    lines: [{ productName: "Returned", variantLabel: "Steel", unitPrice: 4_000, quantity: 1, costPrice: 2_000 }],
+  });
+  await addReturn(full, [{ index: 0, quantity: 1, restockedQuantity: 0 }]);
+  await addOrder({
+    deliveredAt: "2026-03-12T10:00:00Z",
+    lines: [{ productName: "Orbit", variantLabel: "Leather", unitPrice: 6_000, quantity: 1, costPrice: 4_000 }],
+  });
+
+  const result = await report.getActualProfitReport(MARCH);
+
+  const atlas = result.rows.find((row) => row.productName === "Atlas")!;
+  assert.equal(atlas.units, 1, "only the kept unit is sold");
+  assert.equal(atlas.productSales, 5_000);
+  assert.equal(atlas.productCost, 3_000, "the restocked unit gives its cost back");
+  assert.equal(atlas.deliveryFee, 200);
+  assert.equal(atlas.courierCost, 120);
+  assert.equal(atlas.overhead, 500);
+  assert.equal(atlas.actualProfit, 1_580);
+  assert.equal(atlas.actualUnitCost, 3_620);
+
+  const orbit = result.rows.find((row) => row.productName === "Orbit")!;
+  assert.equal(orbit.units, 1);
+  assert.equal(orbit.overhead, 500);
+  assert.equal(orbit.actualProfit, 1_500);
+
+  const returns = result.rows.find((row) => row.productName === "Returns & write-offs")!;
+  assert.equal(returns.units, 0);
+  assert.equal(returns.productCost, 2_000, "the damaged unit keeps its cost");
+  assert.equal(returns.courierCost, 50);
+  assert.equal(returns.deliveryNet, -50);
+  assert.equal(returns.overhead, 0, "a fully returned order carries no overhead");
+  assert.equal(returns.actualProfit, -2_050);
+
+  assert.equal(result.totals.units, 2);
+  assert.equal(result.totals.productCost, 9_000);
+  assert.equal(result.totals.courierCost, 170);
+  assert.equal(result.totals.overhead, 1_000);
+  assert.equal(result.totals.actualProfit, 1_030);
+  assert.equal(result.attributedCourier, 170);
 });
 
 test("a month with overhead but no delivered units keeps its pool unallocated", async () => {

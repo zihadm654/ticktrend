@@ -1,17 +1,21 @@
-import { and, eq, gte, lte, sql } from "drizzle-orm";
+import { and, eq, gte, inArray, lte, sql } from "drizzle-orm";
 import { db } from "@/db";
 import {
   expenseCategories,
   ledgerEntries,
   orderEvents,
   orderItems,
+  orderReturns,
+  orderReturnItems,
   orders,
 } from "@/db/schema";
 import { ADMIN_TIME_ZONE } from "@/lib/admin/format";
+import { getReturnQuantities } from "@/lib/orders/returns";
 import { assertAccountingEnabled } from "./availability";
 import {
   allocateMoney,
   calculateOrderActualProfit,
+  lineReturnNumbers,
   type ActualProfitLineInput,
   type OrderActualProfit,
 } from "./margins";
@@ -76,6 +80,7 @@ export type ActualProfitReport = {
 
 type DeliveredLineRow = {
   orderId: string;
+  status: "delivered" | "returned";
   deliveredAt: string;
   subtotal: number;
   discount: number;
@@ -92,6 +97,7 @@ type DeliveredLineRow = {
 
 type FetchedOrder = {
   orderId: string;
+  status: "delivered" | "returned";
   deliveredAt: string;
   subtotal: number;
   discount: number;
@@ -99,6 +105,9 @@ type FetchedOrder = {
   courierCost: number;
   lines: ActualProfitLineInput[];
 };
+
+/** The extra row that keeps a fully returned parcel's loss visible. */
+const RETURNS_ROW_NAME = "Returns & write-offs";
 
 /**
  * Sum the expense rows whose category counts as overhead. Reversals are ordinary
@@ -146,6 +155,7 @@ async function deliveredOrders(from: string, to: string): Promise<FetchedOrder[]
   const rows = await db
     .select({
       orderId: orders.id,
+      status: orders.status,
       deliveredAt: sql<string>`to_char(min(${orderEvents.createdAt} at time zone ${DHAKA}), 'YYYY-MM-DD')`,
       subtotal: orders.subtotal,
       discount: orders.discount,
@@ -170,9 +180,32 @@ async function deliveredOrders(from: string, to: string): Promise<FetchedOrder[]
         sql`(${orderEvents.createdAt} at time zone ${DHAKA})::date between ${from} and ${to}`,
       ),
     )
-    .where(eq(orders.status, "delivered"))
-    .groupBy(orders.id, orderItems.id)
+    .where(inArray(orders.status, ["delivered", "returned"]))
+    .groupBy(orders.id, orders.status, orderItems.id)
     .orderBy(orders.id, orderItems.id);
+
+  // Line-level returns are fetched once for the whole window rather than with a
+  // correlated subquery per line.
+  const orderIds = [...new Set((rows as DeliveredLineRow[]).map((row) => row.orderId))];
+  const returned = orderIds.length
+    ? await db
+        .select({
+          orderId: orderReturns.orderId,
+          orderItemId: orderReturnItems.orderItemId,
+          quantity: sql<string>`coalesce(sum(${orderReturnItems.quantity}), 0)::int`,
+          restockedQuantity: sql<string>`coalesce(sum(${orderReturnItems.restockedQuantity}), 0)::int`,
+        })
+        .from(orderReturnItems)
+        .innerJoin(orderReturns, eq(orderReturnItems.returnId, orderReturns.id))
+        .where(inArray(orderReturns.orderId, orderIds))
+        .groupBy(orderReturns.orderId, orderReturnItems.orderItemId)
+    : [];
+  const returnedByLine = new Map(
+    returned.map((row) => [
+      `${row.orderId}\u0000${row.orderItemId}`,
+      { returned: Number(row.quantity), restocked: Number(row.restockedQuantity) },
+    ]),
+  );
 
   const grouped = new Map<string, FetchedOrder>();
   for (const row of rows as DeliveredLineRow[]) {
@@ -180,6 +213,7 @@ async function deliveredOrders(from: string, to: string): Promise<FetchedOrder[]
     if (!order) {
       order = {
         orderId: row.orderId,
+        status: row.status,
         deliveredAt: row.deliveredAt,
         subtotal: Number(row.subtotal),
         discount: Number(row.discount),
@@ -189,6 +223,7 @@ async function deliveredOrders(from: string, to: string): Promise<FetchedOrder[]
       };
       grouped.set(row.orderId, order);
     }
+    const back = returnedByLine.get(`${row.orderId}\u0000${row.lineId}`);
     order.lines.push({
       id: row.lineId,
       productName: row.productName,
@@ -197,10 +232,19 @@ async function deliveredOrders(from: string, to: string): Promise<FetchedOrder[]
       unitPrice: Number(row.unitPrice),
       lineTotal: Number(row.lineTotal),
       costPrice: row.costPrice === null ? null : Number(row.costPrice),
+      returnedQuantity: back?.returned ?? 0,
+      restockedQuantity: back?.restocked ?? 0,
     });
   }
   return [...grouped.values()];
 }
+
+const soldUnitsOf = (order: FetchedOrder) =>
+  order.lines.reduce(
+    (total, line) =>
+      total + lineReturnNumbers(line, order.status === "returned").soldUnits,
+    0,
+  );
 
 /**
  * Actual profit grouped by product and option for delivered orders. Overhead is
@@ -232,20 +276,10 @@ export async function getActualProfitReport(periodInput: unknown): Promise<Actua
   const overheadMonths: OverheadMonth[] = [];
   for (const month of months) {
     const monthOrders = ordersByMonth.get(month) ?? [];
-    const units = monthOrders.reduce(
-      (total, order) => total + order.lines.reduce((sum, line) => sum + line.quantity, 0),
-      0,
-    );
+    const units = monthOrders.reduce((total, order) => total + soldUnitsOf(order), 0);
     const pool = await overheadPool(month);
     const shares =
-      units > 0
-        ? allocateMoney(
-            pool,
-            monthOrders.map((order) =>
-              order.lines.reduce((sum, line) => sum + line.quantity, 0),
-            ),
-          )
-        : [];
+      units > 0 ? allocateMoney(pool, monthOrders.map((order) => soldUnitsOf(order))) : [];
     overheadByMonth.set(
       month,
       new Map(monthOrders.map((order, index) => [order.orderId, shares[index] ?? 0])),
@@ -268,17 +302,47 @@ export async function getActualProfitReport(periodInput: unknown): Promise<Actua
     if (order.deliveredAt < period.from || order.deliveredAt > period.to) continue;
     attributedCourier += order.courierCost;
     const overhead = overheadByMonth.get(monthOf(order.deliveredAt))?.get(order.orderId) ?? 0;
-    const actual = calculateOrderActualProfit({
-      lines: order.lines,
-      subtotal: order.subtotal,
-      discount: order.discount,
-      deliveryFee: order.deliveryFee,
-      courierCost: order.courierCost,
-      overhead,
-    });
+    const actual = calculateOrderActualProfit(
+      {
+        lines: order.lines,
+        subtotal: order.subtotal,
+        discount: order.discount,
+        deliveryFee: order.deliveryFee,
+        courierCost: order.courierCost,
+        overhead,
+      },
+      { returned: order.status === "returned" },
+    );
     if (!actual.complete) {
       correctionOrders += 1;
       correctionUnits += actual.totalUnits;
+      continue;
+    }
+    // A fully returned parcel has no sold unit left to carry its costs, so its
+    // courier bill and any damaged cost stay visible in one honest row.
+    if (actual.fullyReturned) {
+      if (actual.actualProfit !== null && actual.actualProfit !== 0) {
+        const key = `${RETURNS_ROW_NAME}\u0000`;
+        const row = rows.get(key) ?? {
+          productName: RETURNS_ROW_NAME,
+          variantLabel: "",
+          units: 0,
+          productSales: 0,
+          productCost: 0,
+          deliveryFee: 0,
+          courierCost: 0,
+          deliveryNet: 0,
+          overhead: 0,
+          actualProfit: 0,
+          actualUnitCost: 0,
+          unitProfit: 0,
+        };
+        row.productCost += actual.productCost ?? 0;
+        row.courierCost += actual.courierCost;
+        row.deliveryNet -= actual.courierCost;
+        row.actualProfit += actual.actualProfit;
+        rows.set(key, row);
+      }
       continue;
     }
     for (const line of actual.lines) {
@@ -297,7 +361,7 @@ export async function getActualProfitReport(periodInput: unknown): Promise<Actua
         actualUnitCost: 0,
         unitProfit: 0,
       };
-      row.units += line.quantity;
+      row.units += line.soldUnits;
       row.productSales += line.productSales;
       row.productCost += line.productCost ?? 0;
       row.deliveryFee += line.deliveryShare;
@@ -375,40 +439,34 @@ export async function getOrderActualProfit(input: {
   returned?: boolean;
 }): Promise<OrderActualProfit> {
   assertAccountingEnabled();
-  if (input.returned || !input.deliveredAt) {
-    return calculateOrderActualProfit(
-      {
-        lines: input.items,
-        subtotal: input.order.subtotal,
-        discount: input.order.discount,
-        deliveryFee: input.order.deliveryFee,
-        courierCost: input.order.courierCost,
-        overhead: 0,
-      },
-      { returned: input.returned },
-    );
+  const back = await getReturnQuantities(input.order.id);
+  const items = input.items.map((item) => ({
+    ...item,
+    returnedQuantity: back.get(item.id)?.returned ?? 0,
+    restockedQuantity: back.get(item.id)?.restocked ?? 0,
+  }));
+
+  let overhead = 0;
+  if (input.deliveredAt && !input.returned) {
+    const month = monthOf(input.deliveredAt);
+    const pool = await overheadPool(month);
+    const monthOrders = await deliveredOrders(monthStart(month), monthEnd(month));
+    const shares = allocateMoney(pool, monthOrders.map((order) => soldUnitsOf(order)));
+    const index = monthOrders.findIndex((order) => order.orderId === input.order.id);
+    overhead = index >= 0 ? (shares[index] ?? 0) : 0;
   }
 
-  const month = monthOf(input.deliveredAt);
-  const pool = await overheadPool(month);
-  const monthOrders = await deliveredOrders(monthStart(month), monthEnd(month));
-  const shares = allocateMoney(
-    pool,
-    monthOrders.map((order) =>
-      order.lines.reduce((sum, line) => sum + line.quantity, 0),
-    ),
+  return calculateOrderActualProfit(
+    {
+      lines: items,
+      subtotal: input.order.subtotal,
+      discount: input.order.discount,
+      deliveryFee: input.order.deliveryFee,
+      courierCost: input.order.courierCost,
+      overhead,
+    },
+    { returned: input.returned },
   );
-  const index = monthOrders.findIndex((order) => order.orderId === input.order.id);
-  const overhead = index >= 0 ? (shares[index] ?? 0) : 0;
-
-  return calculateOrderActualProfit({
-    lines: input.items,
-    subtotal: input.order.subtotal,
-    discount: input.order.discount,
-    deliveryFee: input.order.deliveryFee,
-    courierCost: input.order.courierCost,
-    overhead,
-  });
 }
 
 function monthsBetween(from: string, to: string): string[] {

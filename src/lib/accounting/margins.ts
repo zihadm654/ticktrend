@@ -2,6 +2,10 @@
  * Actual profit from frozen order-line costs plus the order's courier cost and
  * its share of the shop's overhead. This is an operational view; the ledger
  * remains authoritative for cash, cost of goods and trading profit.
+ *
+ * Returns are line-level. A unit that came back and is fit for the shelf gives
+ * its cost back; a damaged unit keeps its cost as a real loss. Product sales use
+ * the sold units only, while the courier bill stays with the parcel.
  */
 
 export type ActualProfitLineInput = {
@@ -13,23 +17,34 @@ export type ActualProfitLineInput = {
   lineTotal: number;
   /** Frozen at confirmation. Null only on legacy lines awaiting correction. */
   costPrice: number | null;
+  /** Units returned across every return event. */
+  returnedQuantity?: number;
+  /** Returned units fit for the shelf. */
+  restockedQuantity?: number;
 };
 
 export type ActualProfitLine = ActualProfitLineInput & {
-  /** Discount spread across lines by line value. */
+  /** Units the customer kept. */
+  soldUnits: number;
+  returnedUnits: number;
+  restockedUnits: number;
+  /** Returned units that never went back on the shelf. */
+  damagedUnits: number;
+  /** Discount spread across lines by line value, for the sold units only. */
   discountShare: number;
-  /** Line value after its discount share. */
+  /** Line value after its sold-unit discount share. */
   productSales: number;
-  /** Delivery fee charged to the customer, spread by quantity. */
+  /** Delivery fee kept by the order, spread by sold units. */
   deliveryShare: number;
-  /** Actual courier cost, spread by quantity. */
+  /** Actual courier cost, spread by sold units. */
   courierShare: number;
   /** Delivery fee minus courier cost on this line. */
   deliveryNet: number;
-  /** Overhead allocated to the order, spread by quantity. */
+  /** Overhead allocated to the order, spread by sold units. */
   overheadShare: number;
+  /** Cost of sold and damaged units. Restocked units give their cost back. */
   productCost: number | null;
-  /** Purchase cost plus courier and overhead shares, divided by units. */
+  /** Purchase cost plus courier and overhead shares, divided by sold units. */
   actualUnitCost: number | null;
   unitProfit: number | null;
   actualProfit: number | null;
@@ -37,24 +52,70 @@ export type ActualProfitLine = ActualProfitLineInput & {
 
 export type OrderActualProfit = {
   lines: ActualProfitLine[];
+  /** Units ordered. */
   totalUnits: number;
-  /** What the customer paid: subtotal + delivery fee − discount. */
+  soldUnits: number;
+  returnedUnits: number;
+  restockedUnits: number;
+  damagedUnits: number;
+  /** True when every ordered unit came back. */
+  fullyReturned: boolean;
+  /** What the customer kept paying: sold product sales plus any kept delivery. */
   revenue: number;
-  /** Line sales after discount, before delivery. */
+  /** Line sales after discount, before delivery, for sold units only. */
   productSales: number;
+  /** Delivery fee kept by the order. A full return refunds it. */
   deliveryFee: number;
   courierCost: number;
   deliveryNet: number;
-  /** Frozen purchase cost of every line, or null when a legacy line has none. */
+  /** Cost of sold and damaged units, or null when a legacy line has none. */
   productCost: number | null;
   overhead: number;
+  /** Courier plus damaged cost a fully returned order still carries. */
+  writeOff: number;
   actualProfit: number | null;
-  /** False while any line lacks a frozen cost. */
+  /** False while any cost-bearing line lacks a frozen cost. */
   complete: boolean;
-  /** True when the order has a legacy line waiting for a cost correction. */
+  /** True when an order has a legacy line waiting for a cost correction. */
   correctionNeeded: boolean;
   returned: boolean;
 };
+
+export type LineReturnNumbers = {
+  soldUnits: number;
+  returnedUnits: number;
+  restockedUnits: number;
+  damagedUnits: number;
+};
+
+const clamp = (value: number | undefined, low: number, high: number) => {
+  const number = Number.isFinite(value) ? Math.trunc(value as number) : 0;
+  return Math.max(low, Math.min(high, number));
+};
+
+/**
+ * Resolve how many of a line's units are sold, back on the shelf or damaged.
+ * Legacy returned orders were whole-order returns with no per-line rows, so the
+ * flag treats every unrecorded unit as returned and restocked.
+ */
+export function lineReturnNumbers(
+  line: ActualProfitLineInput,
+  legacyReturned = false,
+): LineReturnNumbers {
+  const quantity = Math.max(0, Math.trunc(line.quantity));
+  const recordedReturned = clamp(line.returnedQuantity, 0, quantity);
+  const recordedRestocked = clamp(line.restockedQuantity, 0, recordedReturned);
+  const returnedUnits = legacyReturned ? quantity : recordedReturned;
+  const restockedUnits = legacyReturned
+    ? Math.min(quantity, recordedRestocked + (quantity - recordedReturned))
+    : recordedRestocked;
+  return {
+    soldUnits: quantity - returnedUnits,
+    returnedUnits,
+    restockedUnits,
+    damagedUnits: returnedUnits - restockedUnits,
+  };
+}
 
 /**
  * Split an integer amount across weights so the shares add up exactly. The
@@ -108,66 +169,66 @@ export function calculateOrderActualProfit(
   },
   options: { returned?: boolean } = {},
 ): OrderActualProfit {
-  const returned = options.returned === true;
-  const totalUnits = input.lines.reduce((total, line) => total + line.quantity, 0);
-  const correctionNeeded = input.lines.some((line) => line.costPrice === null);
+  const legacyReturned = options.returned === true;
+  const numbers = input.lines.map((line) => lineReturnNumbers(line, legacyReturned));
+  const totalUnits = numbers.reduce((total, line) => total + line.soldUnits + line.returnedUnits, 0);
+  const soldUnits = numbers.reduce((total, line) => total + line.soldUnits, 0);
+  const returnedUnits = numbers.reduce((total, line) => total + line.returnedUnits, 0);
+  const restockedUnits = numbers.reduce((total, line) => total + line.restockedUnits, 0);
+  const damagedUnits = returnedUnits - restockedUnits;
+  const fullyReturned = totalUnits > 0 && soldUnits === 0;
 
-  if (returned) {
-    const lines = input.lines.map(
-      (line): ActualProfitLine => ({
-        ...line,
-        discountShare: 0,
-        productSales: 0,
-        deliveryShare: 0,
-        courierShare: 0,
-        deliveryNet: 0,
-        overheadShare: 0,
-        productCost: line.costPrice === null ? null : 0,
-        actualUnitCost: null,
-        unitProfit: 0,
-        actualProfit: line.costPrice === null ? null : 0,
-      }),
-    );
-    return {
-      lines,
-      totalUnits,
-      revenue: 0,
-      productSales: 0,
-      deliveryFee: 0,
-      courierCost: 0,
-      deliveryNet: 0,
-      productCost: correctionNeeded ? null : 0,
-      overhead: 0,
-      actualProfit: correctionNeeded ? null : 0,
-      complete: !correctionNeeded,
-      correctionNeeded,
-      returned,
-    };
-  }
+  // A fully restocked line never consumes its cost, so a missing frozen cost is
+  // not a correction case there. Sold and damaged units still need one.
+  const correctionNeeded = input.lines.some(
+    (line, index) =>
+      line.costPrice === null && numbers[index].soldUnits + numbers[index].damagedUnits > 0,
+  );
 
-  const quantities = input.lines.map((line) => line.quantity);
+  // Discounts follow the same per-unit allocation the return action uses, so a
+  // full return nets the line to zero exactly against its sale_return row.
   const discountShares = allocateMoney(
     input.discount,
     input.lines.map((line) => line.lineTotal),
   );
-  const deliveryShares = allocateMoney(input.deliveryFee, quantities);
-  const courierShares = allocateMoney(input.courierCost, quantities);
-  const overheadShares = allocateMoney(input.overhead, quantities);
+  const unitDiscounts = input.lines.map((line, index) => {
+    const quantity = Math.max(0, Math.trunc(line.quantity));
+    return allocateMoney(
+      discountShares[index] ?? 0,
+      Array.from({ length: quantity }, () => 1),
+    );
+  });
+
+  // Courier belongs to the parcel and overhead only to units the customer kept.
+  // A fully returned parcel carries neither on its lines; the write-off below
+  // keeps the courier bill honest.
+  const soldWeights = numbers.map((line) => line.soldUnits);
+  const deliveryFee = fullyReturned ? 0 : input.deliveryFee;
+  const overhead = fullyReturned ? 0 : input.overhead;
+  const deliveryShares = allocateMoney(deliveryFee, soldWeights);
+  const courierShares = allocateMoney(fullyReturned ? 0 : input.courierCost, soldWeights);
+  const overheadShares = allocateMoney(overhead, soldWeights);
 
   const lines = input.lines.map((line, index): ActualProfitLine => {
-    const discountShare = discountShares[index] ?? 0;
-    const productSales = line.lineTotal - discountShare;
+    const lineNumbers = numbers[index];
+    const costBearing = lineNumbers.soldUnits + lineNumbers.damagedUnits;
+    const soldDiscount = (unitDiscounts[index] ?? [])
+      .slice(lineNumbers.returnedUnits)
+      .reduce((total, value) => total + value, 0);
+    const productSales = line.unitPrice * lineNumbers.soldUnits - soldDiscount;
     const deliveryShare = deliveryShares[index] ?? 0;
     const courierShare = courierShares[index] ?? 0;
     const overheadShare = overheadShares[index] ?? 0;
-    const productCost = line.costPrice === null ? null : line.costPrice * line.quantity;
+    const productCost =
+      line.costPrice === null ? (costBearing > 0 ? null : 0) : line.costPrice * costBearing;
     const actualProfit =
       productCost === null
         ? null
         : productSales + deliveryShare - courierShare - overheadShare - productCost;
     return {
       ...line,
-      discountShare,
+      ...lineNumbers,
+      discountShare: soldDiscount,
       productSales,
       deliveryShare,
       courierShare,
@@ -175,13 +236,13 @@ export function calculateOrderActualProfit(
       overheadShare,
       productCost,
       actualUnitCost:
-        productCost === null || line.quantity === 0
+        productCost === null || lineNumbers.soldUnits === 0
           ? null
-          : Math.round((productCost + courierShare + overheadShare) / line.quantity),
+          : Math.round((productCost + courierShare + overheadShare) / lineNumbers.soldUnits),
       unitProfit:
-        actualProfit === null || line.quantity === 0
+        actualProfit === null || lineNumbers.soldUnits === 0
           ? null
-          : Math.round(actualProfit / line.quantity),
+          : Math.round(actualProfit / lineNumbers.soldUnits),
       actualProfit,
     };
   });
@@ -190,23 +251,37 @@ export function calculateOrderActualProfit(
   const productCost = correctionNeeded
     ? null
     : lines.reduce((total, line) => total + (line.productCost ?? 0), 0);
+  const damagedCost = lines.reduce(
+    (total, line) =>
+      total + (line.costPrice === null ? 0 : line.costPrice * line.damagedUnits),
+    0,
+  );
+  // A returned parcel has no sold unit left to carry its courier bill, and a
+  // damaged unit has no sale to absorb its cost. Both stay a visible write-off.
+  const writeOff = fullyReturned ? damagedCost + input.courierCost : 0;
   const actualProfit = correctionNeeded
     ? null
-    : productSales + input.deliveryFee - input.courierCost - input.overhead - (productCost ?? 0);
+    : productSales + deliveryFee - input.courierCost - overhead - (productCost ?? 0);
 
   return {
     lines,
     totalUnits,
-    revenue: input.subtotal + input.deliveryFee - input.discount,
+    soldUnits,
+    returnedUnits,
+    restockedUnits,
+    damagedUnits,
+    fullyReturned,
+    revenue: productSales + deliveryFee,
     productSales,
-    deliveryFee: input.deliveryFee,
+    deliveryFee,
     courierCost: input.courierCost,
-    deliveryNet: input.deliveryFee - input.courierCost,
+    deliveryNet: deliveryFee - input.courierCost,
     productCost,
-    overhead: input.overhead,
+    overhead,
+    writeOff,
     actualProfit,
     complete: !correctionNeeded,
     correctionNeeded,
-    returned,
+    returned: legacyReturned || returnedUnits > 0,
   };
 }
