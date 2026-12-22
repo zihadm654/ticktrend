@@ -69,6 +69,7 @@ export async function transitionOrderInTransaction(
 
   const confirming = order.status === "pending" && to === "confirmed";
   const restoring = to === "cancelled" && order.status !== "pending";
+  let stockChanged = false;
   const occurredAt = details.occurredAt ?? new Date();
   const accounting = isAccountingEnabled() && details.accounting !== false;
   if (accounting && confirming) {
@@ -96,6 +97,7 @@ export async function transitionOrderInTransaction(
         (quantities.get(item.variantId) ?? 0) + item.quantity,
       );
     }
+    stockChanged = quantities.size > 0;
     // Consistent variant lock order avoids deadlocks between multi-item orders.
     for (const [variantId, quantity] of [...quantities].sort(([a], [b]) =>
       a.localeCompare(b),
@@ -131,6 +133,7 @@ export async function transitionOrderInTransaction(
     const { listReturnableLines, recordReturnInTransaction } = await import("./returns");
     const remaining = (await listReturnableLines(tx, orderId)).filter((line) => line.remaining > 0);
     if (remaining.length) {
+      stockChanged = true;
       await recordReturnInTransaction(
         tx,
         order,
@@ -182,5 +185,5 @@ export async function transitionOrderInTransaction(
     const { postOrderDelivered } = await import("@/lib/accounting/orders");
     await postOrderDelivered(tx, updated, details.actor, occurredAt);
   }
-  return updated;
+  return { ...updated, stockChanged };
 }

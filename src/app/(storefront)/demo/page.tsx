@@ -1,6 +1,9 @@
+import { Suspense } from "react";
+import { io } from "next/cache";
 import { headers } from "next/headers";
 import { notFound } from "next/navigation";
 import { DemoPanel } from "@/components/demo/demo-controls";
+import { TextPageSkeleton } from "@/components/storefront/skeletons";
 import { hasStaleSandboxCookie, requestSandbox } from "@/lib/demo/session";
 import { SANDBOX_TTL_MS } from "@/lib/demo/sandbox";
 import { env } from "@/lib/env";
@@ -8,7 +11,8 @@ import "@/components/demo/demo.css";
 
 export const metadata = { title: "Try the admin", robots: { index: false, follow: false } };
 
-export default async function Page({ searchParams }: PageProps<"/demo">) {
+async function DemoContent({ searchParams }: { searchParams: PageProps<"/demo">["searchParams"] }) {
+  await io();
   if (!env.DEMO_MODE) notFound();
   const source = await headers();
   const sandbox = await requestSandbox(source);
@@ -42,5 +46,13 @@ export default async function Page({ searchParams }: PageProps<"/demo">) {
         </li>
       </ul>
     </div>
+  );
+}
+
+export default function Page({ searchParams }: PageProps<"/demo">) {
+  return (
+    <Suspense fallback={<TextPageSkeleton />}>
+      <DemoContent searchParams={searchParams} />
+    </Suspense>
   );
 }

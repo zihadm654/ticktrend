@@ -1,7 +1,7 @@
 "use client";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useEffect, useRef, useState } from "react";
+import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import {
   ArrowUpRight,
   BadgePercent,
@@ -32,6 +32,7 @@ import {
 import { label } from "@/lib/catalog/labels";
 import { storeConfig } from "../../../store.config";
 import { Media } from "./media";
+import { IntentLink } from "./intent-link";
 import { SearchForm } from "./search-suggest";
 import { SheetGrabber } from "./sheet-drag";
 import { usePhone } from "./device";
@@ -79,6 +80,38 @@ function BrandAvatar({ name }: { name: string }) {
   );
 }
 
+function NavLinks({ links, path }: { links: { name: string; href: string }[]; path?: string }) {
+  return (
+    <>
+      {links.map((link) => (
+        <IntentLink
+          key={link.href}
+          href={link.href}
+          className="nav-link"
+          aria-current={path === link.href ? "page" : undefined}
+        >
+          {link.name}
+        </IntentLink>
+      ))}
+    </>
+  );
+}
+
+/** Pathname-dependent active state stays out of the static shell. */
+function PathNavLinks({ links }: { links: { name: string; href: string }[] }) {
+  const path = usePathname();
+  return <NavLinks links={links} path={path} />;
+}
+
+function CloseMenusOnNavigate({ onNavigate }: { onNavigate: () => void }) {
+  const path = usePathname();
+  // Menus close when the route changes (a link inside a panel was followed).
+  useEffect(() => {
+    onNavigate();
+  }, [path, onNavigate]);
+  return null;
+}
+
 /**
  * Desktop category row: a grey rail whose white highlight glides to the item
  * under the pointer (or keyboard focus). The highlight is one layer clipped to
@@ -86,29 +119,29 @@ function BrandAvatar({ name }: { name: string }) {
  */
 export function DesktopNavigation({
   links,
+  after,
   children,
   aside,
 }: {
   links: { name: string; href: string }[];
+  after?: React.ReactNode;
   children: React.ReactNode;
   aside: React.ReactNode;
 }) {
   const ref = useRef<HTMLElement>(null);
   const rail = useRef<HTMLDivElement>(null);
   const glow = useRef<HTMLSpanElement>(null);
-  const path = usePathname();
-  const closeAll = () => ref.current?.querySelectorAll("details[open]").forEach((el) => el.removeAttribute("open"));
+  const closeAll = useCallback(
+    () => ref.current?.querySelectorAll("details[open]").forEach((el) => el.removeAttribute("open")),
+    [],
+  );
   useEffect(() => {
     const close = (event: PointerEvent) => {
       if (!ref.current?.contains(event.target as Node)) closeAll();
     };
     document.addEventListener("pointerdown", close);
     return () => document.removeEventListener("pointerdown", close);
-  }, []);
-  // Menus close when the route changes (a link inside a panel was followed).
-  useEffect(() => {
-    ref.current?.querySelectorAll("details[open]").forEach((el) => el.removeAttribute("open"));
-  }, [path]);
+  }, [closeAll]);
   const moveTo = (target: EventTarget | null) => {
     const item = (target as HTMLElement | null)?.closest<HTMLElement>(".nav-link");
     const layer = glow.current;
@@ -149,6 +182,9 @@ export function DesktopNavigation({
         if ((event.target as HTMLElement).closest("a")) closeAll();
       }}
     >
+      <Suspense fallback={null}>
+        <CloseMenusOnNavigate onNavigate={closeAll} />
+      </Suspense>
       <div
         ref={rail}
         className="nav-rail"
@@ -158,11 +194,10 @@ export function DesktopNavigation({
       >
         <span ref={glow} className="nav-glow" aria-hidden data-hidden="" />
         {children}
-        {links.map((link) => (
-          <Link key={link.href} href={link.href} className="nav-link" aria-current={path === link.href ? "page" : undefined}>
-            {link.name}
-          </Link>
-        ))}
+        <Suspense fallback={<NavLinks links={links} />}>
+          <PathNavLinks links={links} />
+        </Suspense>
+        {after}
       </div>
       <div className="nav-aside">{aside}</div>
     </nav>
@@ -187,7 +222,7 @@ export function BrandMenu({ brands }: { brands: BrandMenuItem[] }) {
         </div>
         <div className="nav-brand-grid">
           {brands.map((b) => (
-            <Link
+            <IntentLink
               key={b.id}
               href={b.href}
               className="nav-row"
@@ -200,14 +235,14 @@ export function BrandMenu({ brands }: { brands: BrandMenuItem[] }) {
                 <strong>{b.name}</strong>
                 <small>{label(b.type)}</small>
               </span>
-            </Link>
+            </IntentLink>
           ))}
         </div>
       </div>
       {withSpotlight.length > 0 && (
         <div className="nav-feature">
           {withSpotlight.map((b) => (
-            <Link
+            <IntentLink
               key={b.id}
               href={b.spotlight!.href}
               className="nav-feature-card"
@@ -224,7 +259,7 @@ export function BrandMenu({ brands }: { brands: BrandMenuItem[] }) {
                   <ArrowUpRight size={16} />
                 </span>
               </span>
-            </Link>
+            </IntentLink>
           ))}
         </div>
       )}
@@ -241,21 +276,122 @@ function ShopIcon({ k }: { k: ShopKey }) {
   );
 }
 
+function ShopLinks({ shop, path }: { shop: ShopLink[]; path?: string }) {
+  return (
+    <>
+      {shop.map((link) => (
+        <IntentLink key={link.href} href={link.href} className="menu-link" aria-current={link.href === path ? "page" : undefined}>
+          <ShopIcon k={link.key} />
+          <span className="menu-link-copy">
+            {link.name}
+            <small>{link.hint}</small>
+          </span>
+          <ChevronRight size={16} className="menu-link-go" aria-hidden />
+        </IntentLink>
+      ))}
+    </>
+  );
+}
+
+function PathShopLinks({ shop }: { shop: ShopLink[] }) {
+  const path = usePathname();
+  return <ShopLinks shop={shop} path={path} />;
+}
+
+function HelpLinks({ path }: { path?: string }) {
+  return (
+    <>
+      <Link href="/track-order" className="menu-link" aria-current={path === "/track-order" ? "page" : undefined}>
+        <span className="icon-tile" aria-hidden>
+          <Truck size={17} />
+        </span>
+        <span className="menu-link-copy">Track your order</span>
+        <ChevronRight size={16} className="menu-link-go" aria-hidden />
+      </Link>
+      {storeConfig.features.wishlist && (
+        <Link href="/wishlist" className="menu-link" aria-current={path === "/wishlist" ? "page" : undefined}>
+          <span className="icon-tile" aria-hidden>
+            <Heart size={17} />
+          </span>
+          <span className="menu-link-copy">Wishlist</span>
+          <ChevronRight size={16} className="menu-link-go" aria-hidden />
+        </Link>
+      )}
+    </>
+  );
+}
+
+function PathHelpLinks() {
+  const path = usePathname();
+  return <HelpLinks path={path} />;
+}
+
+/** Collections group in the mobile sheet, streamed once navigation loads. */
+export function MobileCollectionLinks({ collections }: { collections: CollectionLink[] }) {
+  const path = usePathname();
+  if (!collections.length) return null;
+  return (
+    <>
+      <p className="menu-label">Collections</p>
+      {collections.map((c) => (
+        <IntentLink key={c.href} href={c.href} className="menu-link" aria-current={c.href === path ? "page" : undefined}>
+          <span className="icon-tile" aria-hidden>
+            {c.image ? <Media src={c.image} alt="" sizes="48px" /> : <Layers size={17} />}
+          </span>
+          <span className="menu-link-copy">{c.name}</span>
+          <ChevronRight size={16} className="menu-link-go" aria-hidden />
+        </IntentLink>
+      ))}
+    </>
+  );
+}
+
+/** Brands group in the mobile sheet, streamed once navigation loads. */
+export function MobileBrandLinks({
+  brands,
+}: {
+  brands: Pick<BrandMenuItem, "id" | "name" | "href">[];
+}) {
+  return (
+    <details className="menu-brands">
+      <summary className="menu-link">
+        <span className="icon-tile" aria-hidden>
+          <Tag size={17} />
+        </span>
+        <span className="menu-link-copy">
+          Brands
+          <small>{brands.length} houses</small>
+        </span>
+        <ChevronDown size={16} className="menu-link-go" aria-hidden />
+      </summary>
+      <div className="menu-brand-grid">
+        {brands.map((b) => (
+          <IntentLink key={b.id} href={b.href} className="menu-brand">
+            <BrandAvatar name={b.name} />
+            <span>{b.name}</span>
+          </IntentLink>
+        ))}
+        <Link href="/brands" className="menu-brand menu-brand-all">
+          All brands A–Z <ArrowUpRight size={15} aria-hidden />
+        </Link>
+      </div>
+    </details>
+  );
+}
+
 /** Phone/tablet drawer, laid out like the admin sidebar: labelled groups of icon-tile rows. */
 export function MobileMenu({
   shop,
-  collections,
-  brands,
+  collectionsSlot,
+  brandsSlot,
 }: {
   shop: ShopLink[];
-  collections: CollectionLink[];
-  brands: Pick<BrandMenuItem, "id" | "name" | "href">[];
+  collectionsSlot?: React.ReactNode;
+  brandsSlot?: React.ReactNode;
 }) {
   const open = useMenuOpen();
   const setOpen = menuStore.set;
   const phone = usePhone();
-  const path = usePathname();
-  const current = (href: string) => (href === path ? "page" : undefined);
   return (
     <Sheet open={open} onOpenChange={setOpen}>
       <SheetTrigger className="icon-button mobile-only" aria-label="Open menu">
@@ -279,70 +415,15 @@ export function MobileMenu({
         >
           <SearchForm className="menu-search" />
           <p className="menu-label">Shop</p>
-          {shop.map((link) => (
-            <Link key={link.href} href={link.href} className="menu-link" aria-current={current(link.href)}>
-              <ShopIcon k={link.key} />
-              <span className="menu-link-copy">
-                {link.name}
-                <small>{link.hint}</small>
-              </span>
-              <ChevronRight size={16} className="menu-link-go" aria-hidden />
-            </Link>
-          ))}
-          {collections.length > 0 && (
-            <>
-              <p className="menu-label">Collections</p>
-              {collections.map((c) => (
-                <Link key={c.href} href={c.href} className="menu-link" aria-current={current(c.href)}>
-                  <span className="icon-tile" aria-hidden>
-                    {c.image ? <Media src={c.image} alt="" sizes="48px" /> : <Layers size={17} />}
-                  </span>
-                  <span className="menu-link-copy">{c.name}</span>
-                  <ChevronRight size={16} className="menu-link-go" aria-hidden />
-                </Link>
-              ))}
-            </>
-          )}
-          <details className="menu-brands">
-            <summary className="menu-link">
-              <span className="icon-tile" aria-hidden>
-                <Tag size={17} />
-              </span>
-              <span className="menu-link-copy">
-                Brands
-                <small>{brands.length} houses</small>
-              </span>
-              <ChevronDown size={16} className="menu-link-go" aria-hidden />
-            </summary>
-            <div className="menu-brand-grid">
-              {brands.map((b) => (
-                <Link key={b.id} href={b.href} className="menu-brand">
-                  <BrandAvatar name={b.name} />
-                  <span>{b.name}</span>
-                </Link>
-              ))}
-              <Link href="/brands" className="menu-brand menu-brand-all">
-                All brands A–Z <ArrowUpRight size={15} aria-hidden />
-              </Link>
-            </div>
-          </details>
+          <Suspense fallback={<ShopLinks shop={shop} />}>
+            <PathShopLinks shop={shop} />
+          </Suspense>
+          {collectionsSlot}
+          {brandsSlot}
           <p className="menu-label">Help</p>
-          <Link href="/track-order" className="menu-link" aria-current={current("/track-order")}>
-            <span className="icon-tile" aria-hidden>
-              <Truck size={17} />
-            </span>
-            <span className="menu-link-copy">Track your order</span>
-            <ChevronRight size={16} className="menu-link-go" aria-hidden />
-          </Link>
-          {storeConfig.features.wishlist && (
-            <Link href="/wishlist" className="menu-link" aria-current={current("/wishlist")}>
-              <span className="icon-tile" aria-hidden>
-                <Heart size={17} />
-              </span>
-              <span className="menu-link-copy">Wishlist</span>
-              <ChevronRight size={16} className="menu-link-go" aria-hidden />
-            </Link>
-          )}
+          <Suspense fallback={<HelpLinks />}>
+            <PathHelpLinks />
+          </Suspense>
         </nav>
         <div className="menu-sheet-contact">
           <p>

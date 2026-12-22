@@ -1,6 +1,6 @@
 "use server";
 import { and, eq, inArray, ne } from "drizzle-orm";
-import { revalidatePath } from "next/cache";
+import { updateTag } from "next/cache";
 import { z } from "@/lib/zod";
 import { db } from "@/db";
 import * as s from "@/db/schema";
@@ -20,6 +20,7 @@ import { recordOrderReturn, returnInputSchema } from "@/lib/orders/returns";
 import { notifyTestPing } from "@/lib/notify";
 import { env } from "@/lib/env";
 import { hasDeliveredPurchase } from "@/lib/reviews/server";
+import { HOMEPAGE_TAG, NAVIGATION_TAG, PAGES_TAG, PRODUCTS_TAG, REVIEWS_TAG } from "@/lib/catalog/tags";
 import { storeConfig } from "../../../store.config";
 const tables = {
   brands: s.brands,
@@ -33,8 +34,32 @@ const tables = {
 const invalidRequest: ActionResult = { ok: false, message: "Invalid request." };
 /** Server Action arguments are client-controlled, typed signatures notwithstanding. */
 const validId = (id: unknown): id is string => idSchema.safeParse(id).success;
-function refresh() {
-  revalidatePath("/", "layout");
+type StorefrontEffects = {
+  navigation?: boolean;
+  homepage?: boolean;
+  products?: boolean;
+  pages?: boolean;
+  reviews?: boolean;
+};
+const productEffects: StorefrontEffects = { navigation: true, homepage: true, products: true };
+const pageEffects: StorefrontEffects = { navigation: true, pages: true };
+const entityEffects: Partial<Record<Entity, StorefrontEffects>> = {
+  brands: productEffects,
+  features: { products: true },
+  collections: productEffects,
+  banners: { homepage: true },
+  homepage: { homepage: true },
+  pages: pageEffects,
+  customers: {},
+};
+function refresh(effects: StorefrontEffects = {}) {
+  // Admin pages are dynamic and call router.refresh() after actions, so only
+  // shared storefront cache entries need invalidating here.
+  if (effects.navigation) updateTag(NAVIGATION_TAG);
+  if (effects.homepage) updateTag(HOMEPAGE_TAG);
+  if (effects.products) updateTag(PRODUCTS_TAG);
+  if (effects.pages) updateTag(PAGES_TAG);
+  if (effects.reviews) updateTag(REVIEWS_TAG);
 }
 function failure(error: unknown): ActionResult {
   if (error instanceof z.ZodError) return validationFailure(error);
@@ -58,7 +83,7 @@ export async function saveProduct(
   if (id !== undefined && !validId(id)) return invalidRequest;
   try {
     const saved = await saveProductRecord(id, input);
-    refresh();
+    refresh(productEffects);
     return { ok: true, message: "Product saved.", id: saved };
   } catch (error) {
     return failure(error);
@@ -182,7 +207,7 @@ export async function saveEntity(
       }
     }
     if (!saved) return { ok: false, message: "Record not found." };
-    refresh();
+    refresh(entityEffects[entity] ?? {});
     return { ok: true, message: "Saved.", id: saved };
   } catch (error) {
     return failure(error);
@@ -199,7 +224,7 @@ export async function deleteEntity(
   try {
     const table = tables[entity];
     await db.delete(table).where(eq(table.id, id));
-    refresh();
+    refresh(entityEffects[entity] ?? {});
     return { ok: true, message: "Deleted." };
   } catch {
     return {
@@ -228,7 +253,7 @@ export async function productFlags(
     .update(s.products)
     .set(parsed.data.flags)
     .where(inArray(s.products.id, parsed.data.ids));
-  refresh();
+  refresh(productEffects);
   return { ok: true, message: "Products updated." };
 }
 export async function deactivateBrand(id: string): Promise<ActionResult> {
@@ -238,7 +263,7 @@ export async function deactivateBrand(id: string): Promise<ActionResult> {
     .update(s.products)
     .set({ isActive: false })
     .where(eq(s.products.brandId, id));
-  refresh();
+  refresh(productEffects);
   return { ok: true, message: "Brand products deactivated." };
 }
 export async function reorder(
@@ -257,7 +282,7 @@ export async function reorder(
     for (const [sortOrder, id] of ids.entries())
       await tx.update(table).set({ sortOrder }).where(eq(table.id, id));
   });
-  refresh();
+  refresh({ homepage: true });
   return { ok: true, message: "Order saved." };
 }
 export async function updateOrder(
@@ -278,11 +303,12 @@ export async function updateOrder(
   });
   const parsed = schema.safeParse(input);
   if (!parsed.success) return validationFailure(parsed.error);
+  let storefront: StorefrontEffects = {};
   try {
     const value = parsed.data;
     if (value.kind === "transition") {
       if (!value.status) return { ok: false, message: "Choose a status." };
-      await transitionOrder(id, value.status, {
+      const transitioned = await transitionOrder(id, value.status, {
         ...value,
         actor: admin.id,
         message: [
@@ -295,6 +321,8 @@ export async function updateOrder(
           .filter(Boolean)
           .join(" "),
       });
+      // Only transitions that move variant stock affect listings, carousels and product pages.
+      if (transitioned.stockChanged) storefront = { homepage: true, products: true };
     } else if (value.kind === "courier") {
       if (value.courierCost === undefined)
         return { ok: false, message: "Enter the courier cost." };
@@ -339,7 +367,7 @@ export async function updateOrder(
           });
       });
     }
-    refresh();
+    refresh(storefront);
     return { ok: true, message: "Order updated." };
   } catch (error) {
     return failure(error);
@@ -358,7 +386,9 @@ export async function recordReturn(
       ...parsed.data,
       actor: admin.id,
     });
-    refresh();
+    // Returning damaged units without restocking does not change stock or listings.
+    const restocked = parsed.data.lines.some((line) => line.restockedQuantity > 0);
+    refresh(restocked ? { homepage: true, products: true } : {});
     return {
       ok: true,
       message: result.fullyReturned
@@ -452,7 +482,7 @@ export async function moderateReviews(
     return selected.length;
   });
   if (!rows) return { ok: false, message: "Those reviews no longer exist." };
-  refresh();
+  refresh({ reviews: true });
   const noun = rows === 1 ? "Review" : `${rows} reviews`;
   return {
     ok: true,
@@ -465,6 +495,6 @@ export async function deleteReviews(ids: string[]): Promise<ActionResult> {
   const parsed = idListSchema.safeParse(ids);
   if (!parsed.success) return { ok: false, message: "Select at least one review." };
   const rows = await db.delete(s.reviews).where(inArray(s.reviews.id, parsed.data)).returning({ id: s.reviews.id });
-  refresh();
+  refresh({ reviews: true });
   return { ok: true, message: rows.length === 1 ? "Review deleted." : `${rows.length} reviews deleted.` };
 }

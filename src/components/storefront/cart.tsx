@@ -15,6 +15,7 @@ import { useCart } from "./cart-provider";
 import { Media } from "./media";
 import { CountBadge } from "./count-badge";
 import { SheetGrabber } from "./sheet-drag";
+import { IntentLink } from "./intent-link";
 import { usePhone } from "./device";
 import { formatMoney } from "@/lib/money";
 import { describeCoupon } from "@/lib/coupons/rules";
@@ -80,7 +81,7 @@ export function CartLines() {
     <ul className="cart-lines" aria-busy={cart.busy}>
       {cart.items.map((item) => (
         <li key={item.variantId} className="cart-line">
-          <Link
+          <IntentLink
             href={`/products/${item.slug}`}
             onClick={() => cart.setOpen(false)}
             className="cart-image"
@@ -90,15 +91,15 @@ export function CartLines() {
               alt={`${item.brand} ${item.name}`}
               sizes="96px"
             />
-          </Link>
+          </IntentLink>
           <div className="cart-line-copy">
             <p className="muted">{item.brand}</p>
-            <Link
+            <IntentLink
               href={`/products/${item.slug}`}
               onClick={() => cart.setOpen(false)}
             >
               {item.name}
-            </Link>
+            </IntentLink>
             <p className="muted">
               {item.label} · {formatMoney(item.price)} each
             </p>

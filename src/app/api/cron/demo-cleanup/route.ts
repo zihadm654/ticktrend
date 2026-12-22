@@ -1,6 +1,7 @@
 import { timingSafeEqual } from "node:crypto";
 import { dropExpiredSandboxes } from "@/lib/demo/sandbox";
 import { env } from "@/lib/env";
+import { awaitRequest } from "@/lib/request-boundary";
 
 /**
  * Public demo backstop (DEMO_MODE): removes expired sandboxes, their demo users
@@ -8,6 +9,7 @@ import { env } from "@/lib/env";
  * calls this once a day (vercel.json) with `Authorization: Bearer CRON_SECRET`.
  */
 export async function GET(request: Request) {
+  await awaitRequest();
   if (!env.DEMO_MODE) return new Response("Not found", { status: 404 });
   const expected = Buffer.from(`Bearer ${env.CRON_SECRET ?? ""}`);
   const given = Buffer.from(request.headers.get("authorization") ?? "");

@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { ArrowRight } from "lucide-react";
+import { IntentLink } from "./intent-link";
 
 /** Home / Section / Page trail. The last item is the current page. */
 export function Breadcrumbs({ items }: { items: [label: string, href?: string][] }) {
@@ -39,9 +40,9 @@ export function SectionHead({
         {description && <p>{description}</p>}
       </div>
       {href && (
-        <Link href={href} className="button ghost sm">
+        <IntentLink href={href} className="button ghost sm">
           {linkLabel} <ArrowRight size={15} aria-hidden />
-        </Link>
+        </IntentLink>
       )}
     </div>
   );

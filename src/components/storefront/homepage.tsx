@@ -1,4 +1,5 @@
-import { Fragment } from "react";
+import { Fragment, Suspense } from "react";
+import { io } from "next/cache";
 import Link from "next/link";
 import { ugcRel } from "@/lib/demo/links";
 import {
@@ -9,15 +10,16 @@ import {
   ShieldCheck,
   Truck,
 } from "lucide-react";
-import { getBanners, getNavigation, getSections } from "@/lib/catalog/content";
-import { queryCatalog } from "@/lib/catalog/query";
+import { getBanners, getNavigation, getSections, queryCatalog } from "@/lib/catalog/cached";
 import { storeConfig } from "../../../store.config";
 import { RecentlyViewed } from "./recently-viewed";
 import type { homepageSections } from "@/db/schema";
 import { StoreCarousel } from "./carousel";
 import { ProductCard } from "./product-card";
+import { IntentLink } from "./intent-link";
 import { Media } from "./media";
 import { SectionHead } from "./ui";
+import { SectionSkeleton } from "./skeletons";
 import { shop, shopIcons } from "./shell";
 
 /*
@@ -33,9 +35,50 @@ const valueIcons = {
   "message-circle": MessageCircle,
 };
 
-async function HomeSection({ section: s }: { section: Section }) {
-  const [banners, nav] = await Promise.all([getBanners(), getNavigation()]);
+type NavData = Awaited<ReturnType<typeof getNavigation>>;
+type BannerData = Awaited<ReturnType<typeof getBanners>>;
 
+async function ProductCarouselSection({ section: s, nav }: { section: Section; nav: NavData }) {
+  const source = s.config.source;
+  const collection = nav.collections.find((c) => c.id === s.config.collectionId);
+  if (source === "collection" && !collection) return null;
+  const raw =
+    source === "deals" ? { deal: true, sort: "discount" } : source === "new" ? { new: true } : {};
+  const result = await queryCatalog(raw, {
+    featured: source === "featured",
+    scope: source === "collection" ? collection?.filterJson : undefined,
+    limit: Math.min(Math.max(s.config.limit ?? 8, 1), 24),
+  });
+  if (!result.items.length) return null;
+  const href =
+    source === "collection"
+      ? `/c/${collection!.slug}`
+      : source === "deals"
+        ? "/products?deal=true&sort=discount"
+        : source === "new"
+          ? "/products?new=true"
+          : "/products";
+  return (
+    <section className="section">
+      <SectionHead title={s.title ?? "Watches"} description={s.subtitle} href={href} />
+      <StoreCarousel label={s.title ?? "Watches"}>
+        {result.items.map((p) => (
+          <ProductCard key={p.id} product={p} />
+        ))}
+      </StoreCarousel>
+    </section>
+  );
+}
+
+function HomeSection({
+  section: s,
+  banners,
+  nav,
+}: {
+  section: Section;
+  banners: BannerData;
+  nav?: NavData;
+}) {
   if (s.type === "hero") {
     const heroes = banners.filter((b) => b.placement === "hero");
     if (!heroes.length) return <FallbackHero />;
@@ -49,9 +92,9 @@ async function HomeSection({ section: s }: { section: Section }) {
                 {b.subtitle && <p>{b.subtitle}</p>}
                 <div className="hero-actions">
                   {b.href && (
-                    <Link className="button primary lg" href={b.href} rel={ugcRel(b.href)}>
+                    <IntentLink className="button primary lg" href={b.href} rel={ugcRel(b.href)}>
                       {b.ctaLabel ?? "Shop now"} <ArrowRight size={18} aria-hidden />
-                    </Link>
+                    </IntentLink>
                   )}
                   <Link className="button lg" href="/products">
                     All watches
@@ -98,7 +141,7 @@ async function HomeSection({ section: s }: { section: Section }) {
         <SectionHead title={s.title ?? "Shop by category"} description={s.subtitle} />
         <div className="category-grid">
           {s.config.tiles?.map((tile) => (
-            <Link key={tile.href} href={tile.href} rel={ugcRel(tile.href)} transitionTypes={["nav-forward"]} className="category-tile">
+            <IntentLink key={tile.href} href={tile.href} rel={ugcRel(tile.href)} transitionTypes={["nav-forward"]} className="category-tile">
               <Media src={tile.imageUrl} alt="" sizes="(max-width: 700px) 50vw, 25vw" />
               <span className="category-tile-label">
                 {tile.title}
@@ -106,46 +149,23 @@ async function HomeSection({ section: s }: { section: Section }) {
                   <ArrowUpRight size={16} />
                 </span>
               </span>
-            </Link>
+            </IntentLink>
           ))}
         </div>
       </section>
     );
 
   if (s.type === "product_carousel") {
-    const source = s.config.source;
-    const collection = nav.collections.find((c) => c.id === s.config.collectionId);
-    if (source === "collection" && !collection) return null;
-    const raw =
-      source === "deals" ? { deal: true, sort: "discount" } : source === "new" ? { new: true } : {};
-    const result = await queryCatalog(raw, {
-      featured: source === "featured",
-      scope: source === "collection" ? collection?.filterJson : undefined,
-      limit: Math.min(Math.max(s.config.limit ?? 8, 1), 24),
-    });
-    if (!result.items.length) return null;
-    const href =
-      source === "collection"
-        ? `/c/${collection!.slug}`
-        : source === "deals"
-          ? "/products?deal=true&sort=discount"
-          : source === "new"
-            ? "/products?new=true"
-            : "/products";
+    if (!nav) return null;
     return (
-      <section className="section">
-        <SectionHead title={s.title ?? "Watches"} description={s.subtitle} href={href} />
-        <StoreCarousel label={s.title ?? "Watches"}>
-          {result.items.map((p) => (
-            <ProductCard key={p.id} product={p} />
-          ))}
-        </StoreCarousel>
-      </section>
+      <Suspense fallback={<SectionSkeleton label="Loading watches" />}>
+        <ProductCarouselSection section={s} nav={nav} />
+      </Suspense>
     );
   }
 
   if (s.type === "brand_strip") {
-    const featured = nav.brands.filter((b) => b.isFeatured);
+    const featured = nav?.brands.filter((b) => b.isFeatured) ?? [];
     if (!featured.length) return null;
     return (
       <section className="section">
@@ -157,9 +177,9 @@ async function HomeSection({ section: s }: { section: Section }) {
         />
         <div className="brand-row">
           {featured.map((b) => (
-            <Link key={b.id} href={`/brands/${b.slug}`} className="brand-tile">
+            <IntentLink key={b.id} href={`/brands/${b.slug}`} className="brand-tile">
               <Media src={b.logoUrl} alt={b.name} sizes="200px" />
-            </Link>
+            </IntentLink>
           ))}
         </div>
       </section>
@@ -174,13 +194,13 @@ async function HomeSection({ section: s }: { section: Section }) {
         <SectionHead title={s.title ?? "Sales & events"} description={s.subtitle} />
         <div className="event-grid">
           {events.map((b) => (
-            <Link key={b.id} href={b.href ?? "/products"} rel={ugcRel(b.href)} className="event-card">
+            <IntentLink key={b.id} href={b.href ?? "/products"} rel={ugcRel(b.href)} className="event-card">
               <Media src={b.imageUrl} alt="" sizes="(max-width: 700px) 100vw, 50vw" />
               <span className="event-card-copy">
                 <strong>{b.title}</strong>
                 {b.subtitle && <span>{b.subtitle}</span>}
               </span>
-            </Link>
+            </IntentLink>
           ))}
         </div>
       </section>
@@ -188,16 +208,16 @@ async function HomeSection({ section: s }: { section: Section }) {
   }
 
   if (s.type === "collection_banner") {
-    const c = nav.collections.find((c) => c.id === s.config.collectionId);
+    const c = nav?.collections.find((c) => c.id === s.config.collectionId);
     if (!c) return null;
     return (
       <section className="feature-banner">
         <div className="feature-banner-copy">
           <h2>{s.title ?? c.name}</h2>
           {(s.subtitle ?? c.description) && <p>{s.subtitle ?? c.description}</p>}
-          <Link href={`/c/${c.slug}`} className="button light lg">
+          <IntentLink href={`/c/${c.slug}`} className="button light lg">
             {s.config.ctaLabel ?? `Shop ${c.name}`} <ArrowRight size={18} aria-hidden />
-          </Link>
+          </IntentLink>
         </div>
         <Media
           className="feature-banner-media"
@@ -218,12 +238,12 @@ function PhoneShortcuts() {
       {shop.map((link) => {
         const Icon = shopIcons[link.key];
         return (
-          <Link key={link.key} href={link.href} transitionTypes={["nav-forward"]} className="phone-shortcut" data-tone={link.key === "deals" ? "deal" : undefined}>
+          <IntentLink key={link.key} href={link.href} transitionTypes={["nav-forward"]} className="phone-shortcut" data-tone={link.key === "deals" ? "deal" : undefined}>
             <span aria-hidden>
               <Icon size={22} strokeWidth={1.6} />
             </span>
             {link.key === "all" ? "All" : link.key === "new" ? "New" : link.name}
-          </Link>
+          </IntentLink>
         );
       })}
     </nav>
@@ -247,16 +267,45 @@ function FallbackHero() {
   );
 }
 
+const navSections = new Set<Section["type"]>([
+  "product_carousel",
+  "brand_strip",
+  "collection_banner",
+]);
+
+async function NavSection({
+  section,
+  banners,
+  nav,
+}: {
+  section: Section;
+  banners: BannerData;
+  nav: Promise<NavData>;
+}) {
+  return <HomeSection section={section} banners={banners} nav={await nav} />;
+}
+
 export async function Homepage() {
-  const sections = await getSections();
+  await io();
+  // Start navigation in parallel, but let hero and static sections render
+  // without waiting for it; nav-dependent sections stream in their own boundaries.
+  const nav = getNavigation();
+  const [sections, banners] = await Promise.all([getSections(), getBanners()]);
+  const heroId = sections.find((s) => s.type === "hero")?.id;
   return (
     <div className="store-width home-page">
-      {sections.some((s) => s.type === "hero") ? null : <FallbackHero />}
-      {!sections.some((s) => s.type === "hero") && <PhoneShortcuts />}
+      {heroId ? null : <FallbackHero />}
+      {heroId ? null : <PhoneShortcuts />}
       {sections.map((section) => (
         <Fragment key={section.id}>
-          <HomeSection section={section} />
-          {section.id === sections.find((s) => s.type === "hero")?.id && <PhoneShortcuts />}
+          {navSections.has(section.type) ? (
+            <Suspense fallback={<SectionSkeleton label="Loading watches" />}>
+              <NavSection section={section} banners={banners} nav={nav} />
+            </Suspense>
+          ) : (
+            <HomeSection section={section} banners={banners} />
+          )}
+          {section.id === heroId && <PhoneShortcuts />}
         </Fragment>
       ))}
       {storeConfig.features.recentlyViewed && <RecentlyViewed />}

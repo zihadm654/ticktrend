@@ -226,3 +226,5 @@ export default async function Coupons({
     </>
   );
 }
+
+export const instant = false;

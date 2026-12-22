@@ -1,3 +1,4 @@
+import { io } from "next/cache";
 import { headers } from "next/headers";
 import { hasStaleSandboxCookie, requestSandbox } from "@/lib/demo/session";
 import { env } from "@/lib/env";
@@ -6,6 +7,7 @@ import "./demo.css";
 
 /** Public demo only (DEMO_MODE): sandbox status and controls across storefront and admin. */
 export async function DemoBar({ place }: { place: "store" | "admin" }) {
+  await io();
   if (!env.DEMO_MODE) return null;
   const source = await headers();
   const sandbox = await requestSandbox(source);

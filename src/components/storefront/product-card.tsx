@@ -1,4 +1,3 @@
-import Link from "next/link";
 import { ArrowUpRight } from "lucide-react";
 import type { ProductCardData } from "@/lib/catalog/query";
 import { formatMoney, calcDiscountPercent } from "@/lib/money";
@@ -8,6 +7,7 @@ import { Media } from "./media";
 import { WishlistButton } from "./wishlist-button";
 import { QuickAdd } from "./quick-add";
 import { Stars } from "./ui";
+import { IntentLink } from "./intent-link";
 
 /**
  * Product tile: a grey panel holding the photo and a white info plate, in the
@@ -57,9 +57,9 @@ export function ProductCard({
       <div className="product-card-body">
         <p className="product-card-brand">{p.brand.name}</p>
         <h3 className="product-card-name">
-          <Link href={`/products/${p.slug}`} className="product-card-link" transitionTypes={["nav-forward"]}>
+          <IntentLink href={`/products/${p.slug}`} className="product-card-link" transitionTypes={["nav-forward"]}>
             {p.name}
-          </Link>
+          </IntentLink>
         </h3>
         <ul className="product-card-tags" aria-label="Details">
           <li>{label(p.movement)}</li>

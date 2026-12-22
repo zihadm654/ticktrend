@@ -129,3 +129,5 @@ export default async function Reviews({
     </>
   );
 }
+
+export const instant = false;

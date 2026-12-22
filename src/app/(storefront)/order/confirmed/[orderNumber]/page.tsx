@@ -1,3 +1,4 @@
+import { Suspense } from "react";
 import Link from "next/link";
 import { cookies } from "next/headers";
 import { and, eq } from "drizzle-orm";
@@ -7,12 +8,13 @@ import { getPublicOrder } from "@/lib/orders/public-order";
 import { OrderSummary } from "@/components/storefront/order-tracking";
 import { PaymentInstructions } from "@/components/storefront/checkout";
 import { SuccessMark } from "@/components/storefront/ui";
+import { TextPageSkeleton } from "@/components/storefront/skeletons";
 import { storeConfig as config } from "../../../../../../store.config";
 export const metadata = {
   title: "Order received",
   robots: { index: false, follow: false },
 };
-export default async function Page({
+async function ConfirmationContent({
   params,
 }: {
   params: Promise<{ orderNumber: string }>;
@@ -86,5 +88,13 @@ export default async function Page({
       </div>
       {order && <OrderSummary order={order} />}
     </div>
+  );
+}
+
+export default function Page(props: { params: Promise<{ orderNumber: string }> }) {
+  return (
+    <Suspense fallback={<TextPageSkeleton />}>
+      <ConfirmationContent {...props} />
+    </Suspense>
   );
 }

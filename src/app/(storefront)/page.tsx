@@ -1,4 +1,6 @@
+import { Suspense } from "react";
 import { Homepage } from "@/components/storefront/homepage";
+import { HomeSkeleton } from "@/components/storefront/skeletons";
 import { pageMetadata, absoluteUrl, jsonLd } from "@/lib/seo";
 import { storeConfig } from "../../../store.config";
 export const metadata = {
@@ -23,7 +25,9 @@ export default function Home() {
           }),
         }}
       />
-      <Homepage />
+      <Suspense fallback={<HomeSkeleton />}>
+        <Homepage />
+      </Suspense>
     </>
   );
 }

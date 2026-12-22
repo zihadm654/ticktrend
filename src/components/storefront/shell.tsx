@@ -16,19 +16,24 @@ import {
 } from "lucide-react";
 import { MessageCircle, Camera, Video, Music2 } from "./icons";
 import { storeConfig as config } from "../../../store.config";
-import { getNavigation, getBanners, getBrandSpotlights } from "@/lib/catalog/content";
+import { getNavigation, getBanners, getBrandSpotlights } from "@/lib/catalog/cached";
 import { Announcement, HeaderActions, Newsletter, SearchForm } from "./shell-controls";
 import {
   BrandMenu,
   DesktopNavigation,
+  MobileBrandLinks,
+  MobileCollectionLinks,
   MobileMenu,
+  type BrandMenuItem,
   type CollectionLink,
   type ShopLink,
 } from "./nav";
 import { Media } from "./media";
 import { AppBarBack, AppBarTitle, NavProgress } from "./app-shell";
 import { Suspense } from "react";
+import { io } from "next/cache";
 import { ugcRel } from "@/lib/demo/links";
+import { IntentLink } from "./intent-link";
 export const whatsappHref = config.contact.whatsapp
   ? `https://wa.me/${config.contact.whatsapp.replace(/\D/g, "")}`
   : null;
@@ -63,6 +68,29 @@ export const shop: ShopLink[] = [
   { key: "deals", name: "Deals", href: "/products?deal=true&sort=discount", hint: "Marked down now" },
 ];
 
+type Nav = Awaited<ReturnType<typeof getNavigation>>;
+function collectionLinks(nav: Nav): CollectionLink[] {
+  return nav.collections
+    .filter((c) => !["men", "women", "unisex", "deals"].includes(c.slug))
+    .map((c) => ({ name: c.name, href: `/c/${c.slug}`, image: c.heroImageUrl, hint: c.description }));
+}
+function brandMenuItems(
+  nav: Nav,
+  spotlights: Awaited<ReturnType<typeof getBrandSpotlights>>,
+): BrandMenuItem[] {
+  return nav.brands.map((b) => {
+    const product = spotlights.get(b.id);
+    return {
+      id: b.id,
+      name: b.name,
+      href: `/brands/${b.slug}`,
+      type: b.brandType,
+      isFeatured: b.isFeatured,
+      spotlight: product && { name: product.name, href: `/products/${product.slug}`, imageUrl: product.imageUrl },
+    };
+  });
+}
+
 /** Desktop "Shop" mega panel: admin-style white cards on a grey panel. Server-rendered, no JS. */
 function ShopMenu({ collections }: { collections: CollectionLink[] }) {
   const promos = collections.filter((c) => c.image).slice(0, 2);
@@ -76,7 +104,7 @@ function ShopMenu({ collections }: { collections: CollectionLink[] }) {
           {shop.map((link) => {
             const Icon = shopIcons[link.key];
             return (
-              <Link key={link.key} href={link.href} className="nav-row">
+              <IntentLink key={link.key} href={link.href} className="nav-row">
                 <span className="icon-tile" data-tone={link.key === "deals" ? "deal" : undefined} aria-hidden>
                   <Icon size={17} />
                 </span>
@@ -84,7 +112,7 @@ function ShopMenu({ collections }: { collections: CollectionLink[] }) {
                   <strong>{link.name}</strong>
                   <small>{link.hint}</small>
                 </span>
-              </Link>
+              </IntentLink>
             );
           })}
         </div>
@@ -98,7 +126,7 @@ function ShopMenu({ collections }: { collections: CollectionLink[] }) {
           </div>
           <div className="nav-list">
             {collections.map((c) => (
-              <Link key={c.href} href={c.href} className="nav-row">
+              <IntentLink key={c.href} href={c.href} className="nav-row">
                 <span className="icon-tile" aria-hidden>
                   {c.image ? <Media src={c.image} alt="" sizes="48px" /> : <Layers size={17} />}
                 </span>
@@ -106,13 +134,13 @@ function ShopMenu({ collections }: { collections: CollectionLink[] }) {
                   <strong>{c.name}</strong>
                   {c.hint && <small>{c.hint}</small>}
                 </span>
-              </Link>
+              </IntentLink>
             ))}
           </div>
         </div>
       )}
       {promos.map((c) => (
-        <Link key={c.href} href={c.href} className="nav-promo">
+        <IntentLink key={c.href} href={c.href} className="nav-promo">
           <Media src={c.image!} alt="" sizes="360px" />
           <span className="nav-feature-caption">
             <span>
@@ -123,60 +151,100 @@ function ShopMenu({ collections }: { collections: CollectionLink[] }) {
               <ArrowUpRight size={16} />
             </span>
           </span>
-        </Link>
+        </IntentLink>
       ))}
     </div>
   );
 }
 
-export async function StoreHeader() {
-  const [nav, spotlights, banners] = await Promise.all([
-    getNavigation(),
-    getBrandSpotlights(),
-    config.announcementBar.enabled ? getBanners() : Promise.resolve([]),
-  ]);
-  const collections: CollectionLink[] = nav.collections
-    .filter((c) => !["men", "women", "unisex", "deals"].includes(c.slug))
-    .map((c) => ({ name: c.name, href: `/c/${c.slug}`, image: c.heroImageUrl, hint: c.description }));
+async function HeaderAnnouncement() {
+  await io();
+  if (!config.announcementBar.enabled) return null;
+  const banners = await getBanners();
+  const messages = banners
+    .filter((b) => b.placement === "announcement")
+    .map((b) => ({ title: b.title, href: b.href, rel: ugcRel(b.href) }));
+  return messages.length ? <Announcement messages={messages} /> : null;
+}
+
+async function MobileCollections() {
+  await io();
+  const nav = await getNavigation();
+  return <MobileCollectionLinks collections={collectionLinks(nav)} />;
+}
+
+async function MobileBrands() {
+  await io();
+  const nav = await getNavigation();
+  return <MobileBrandLinks brands={nav.brands.map((b) => ({ id: b.id, name: b.name, href: `/brands/${b.slug}` }))} />;
+}
+
+async function ShopPanel() {
+  await io();
+  const nav = await getNavigation();
+  return <ShopMenu collections={collectionLinks(nav)} />;
+}
+
+async function BrandPanel() {
+  await io();
+  const [nav, spotlights] = await Promise.all([getNavigation(), getBrandSpotlights()]);
+  return <BrandMenu brands={brandMenuItems(nav, spotlights)} />;
+}
+
+async function RailCollectionLinks() {
+  await io();
+  const nav = await getNavigation();
+  return (
+    <>
+      {collectionLinks(nav)
+        .slice(0, 3)
+        .map((c) => (
+          <IntentLink key={c.href} href={c.href} className="nav-link">
+            {c.name}
+          </IntentLink>
+        ))}
+    </>
+  );
+}
+
+export function StoreHeader() {
   // The rail keeps the everyday shortcuts; everything else lives in the Shop panel.
-  const railLinks = [
-    ...shop.filter((l) => ["men", "women", "unisex", "new"].includes(l.key)),
-    ...collections.slice(0, 3),
-  ].map(({ name, href }) => ({ name, href }));
-  const brands = nav.brands.map((b) => {
-    const product = spotlights.get(b.id);
-    return {
-      id: b.id,
-      name: b.name,
-      href: `/brands/${b.slug}`,
-      type: b.brandType,
-      isFeatured: b.isFeatured,
-      spotlight: product && { name: product.name, href: `/products/${product.slug}`, imageUrl: product.imageUrl },
-    };
-  });
+  const railLinks = shop
+    .filter((l) => ["men", "women", "unisex", "new"].includes(l.key))
+    .map(({ name, href }) => ({ name, href }));
   return (
     <>
       <a href="#main" className="skip-link">
         Skip to content
       </a>
       {config.announcementBar.enabled && (
-        <Announcement
-          messages={banners
-            .filter((b) => b.placement === "announcement")
-            .map((b) => ({ title: b.title, href: b.href, rel: ugcRel(b.href) }))}
-        />
+        <Suspense fallback={null}>
+          <HeaderAnnouncement />
+        </Suspense>
       )}
       <span className="header-scroll-sentinel" aria-hidden />
       <header className="store-header">
         <div className="header-main store-width">
           <MobileMenu
             shop={shop}
-            collections={collections}
-            brands={brands.map(({ id, name, href }) => ({ id, name, href }))}
+            collectionsSlot={
+              <Suspense fallback={null}>
+                <MobileCollections />
+              </Suspense>
+            }
+            brandsSlot={
+              <Suspense fallback={null}>
+                <MobileBrands />
+              </Suspense>
+            }
           />
           {/* Phones: back button + collapsing title (app-shell.tsx). Larger screens: the logo. */}
-          <AppBarBack />
-          <AppBarTitle logo={<Logo />} />
+          <Suspense fallback={<span className="appbar-slot" aria-hidden />}>
+            <AppBarBack />
+          </Suspense>
+          <Suspense fallback={<div className="appbar-title"><Logo /></div>}>
+            <AppBarTitle logo={<Logo />} />
+          </Suspense>
           <Logo className="store-logo header-logo" />
           <SearchForm className="header-search" />
           <a className="header-call" href={tel}>
@@ -195,14 +263,19 @@ export async function StoreHeader() {
         </div>
         <DesktopNavigation
           links={railLinks}
+          after={
+            <Suspense fallback={null}>
+              <RailCollectionLinks />
+            </Suspense>
+          }
           aside={
             <>
               <Link href="/track-order" className="nav-link">
                 <Truck size={15} aria-hidden /> Track order
               </Link>
-              <Link href="/products?deal=true&sort=discount" className="nav-link" data-accent>
+              <IntentLink href="/products?deal=true&sort=discount" className="nav-link" data-accent>
                 <BadgePercent size={15} aria-hidden /> Deals
-              </Link>
+              </IntentLink>
             </>
           }
         >
@@ -210,13 +283,17 @@ export async function StoreHeader() {
             <summary className="nav-link">
               Shop <ChevronDown size={15} aria-hidden />
             </summary>
-            <ShopMenu collections={collections} />
+            <Suspense fallback={<ShopMenu collections={[]} />}>
+              <ShopPanel />
+            </Suspense>
           </details>
           <details name="store-navigation" className="nav-menu">
             <summary className="nav-link">
               Brands <ChevronDown size={15} aria-hidden />
             </summary>
-            <BrandMenu brands={brands} />
+            <Suspense fallback={<BrandMenu brands={[]} />}>
+              <BrandPanel />
+            </Suspense>
           </details>
         </DesktopNavigation>
         <Suspense fallback={null}>
@@ -227,8 +304,26 @@ export async function StoreHeader() {
   );
 }
 
-export async function StoreFooter() {
+async function FooterPages() {
+  await io();
   const { pages } = await getNavigation();
+  return (
+    <>
+      {pages.map((page) => (
+        <Link key={page.slug} href={`/pages/${page.slug}`}>
+          {page.title}
+        </Link>
+      ))}
+    </>
+  );
+}
+
+async function FooterYear() {
+  await io();
+  return <>{new Date().getFullYear()}</>;
+}
+
+export function StoreFooter() {
   const socialIcons = {
     facebook: MessageCircle,
     instagram: Camera,
@@ -290,11 +385,9 @@ export async function StoreFooter() {
           <nav aria-label="Help and information" className="footer-links">
             <p>Help</p>
             <Link href="/track-order">Track your order</Link>
-            {pages.map((page) => (
-              <Link key={page.slug} href={`/pages/${page.slug}`}>
-                {page.title}
-              </Link>
-            ))}
+            <Suspense fallback={null}>
+              <FooterPages />
+            </Suspense>
           </nav>
           <div className="footer-newsletter">
             <Newsletter />
@@ -302,7 +395,7 @@ export async function StoreFooter() {
         </div>
         <div className="footer-bottom">
           <p>
-            © {new Date().getFullYear()} {config.store.name}
+            © <Suspense fallback={null}><FooterYear /></Suspense> {config.store.name}
           </p>
           <ul className="payment-chips" aria-label="Payment methods">
             {paymentNames.map((name) => (

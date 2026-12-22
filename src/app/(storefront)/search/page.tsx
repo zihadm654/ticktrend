@@ -1,4 +1,6 @@
+import { Suspense } from "react";
 import { ProductListing } from "@/components/storefront/product-listing";
+import { ListingSkeleton, SearchFormFallback } from "@/components/storefront/skeletons";
 import { SearchForm } from "@/components/storefront/shell-controls";
 import { parseCatalogParams, type SearchParams } from "@/lib/catalog/params";
 import { pageMetadata } from "@/lib/seo";
@@ -13,7 +15,7 @@ export async function generateMetadata({
     robots: { index: false, follow: true },
   };
 }
-export default async function Search({
+async function SearchContent({
   searchParams,
 }: {
   searchParams: Promise<SearchParams>;
@@ -21,15 +23,28 @@ export default async function Search({
   const raw = await searchParams,
     { q } = parseCatalogParams(raw);
   return (
+    <ProductListing
+      title={q ? `Results for "${q}"` : "Search watches"}
+      path="/search"
+      searchParams={raw}
+    />
+  );
+}
+export default function Search({
+  searchParams,
+}: {
+  searchParams: Promise<SearchParams>;
+}) {
+  return (
     <>
-      <div className="store-width search-page-form">
-        <SearchForm className="page-search" />
-      </div>
-      <ProductListing
-        title={q ? `Results for "${q}"` : "Search watches"}
-        path="/search"
-        searchParams={raw}
-      />
+      <Suspense fallback={<SearchFormFallback />}>
+        <div className="store-width search-page-form">
+          <SearchForm className="page-search" />
+        </div>
+      </Suspense>
+      <Suspense fallback={<ListingSkeleton />}>
+        <SearchContent searchParams={searchParams} />
+      </Suspense>
     </>
   );
 }

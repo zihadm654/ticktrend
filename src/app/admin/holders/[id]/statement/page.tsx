@@ -207,3 +207,5 @@ export default async function HolderStatementPage({
     </main>
   );
 }
+
+export const instant = false;

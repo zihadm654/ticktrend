@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useId, useRef, useState } from "react";
+import { Suspense, useCallback, useEffect, useId, useRef, useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { ArrowRight, LoaderCircle, Search } from "lucide-react";
@@ -24,13 +24,21 @@ function Highlight({ text, query }: { text: string; query: string }) {
   );
 }
 
+/** Keeps pathname reads out of the static shell: the form renders before this resolves. */
+function CloseOnNavigate({ onNavigate }: { onNavigate: () => void }) {
+  const path = usePathname();
+  useEffect(() => {
+    onNavigate();
+  }, [path, onNavigate]);
+  return null;
+}
+
 /**
  * Header search with an accessible autosuggest dropdown (WAI-ARIA combobox,
  * list autocomplete). Works as a plain GET form to /search without JavaScript.
  */
 export function SearchForm({ className = "", autoFocus }: { className?: string; autoFocus?: boolean }) {
   const router = useRouter();
-  const path = usePathname();
   const uid = useId();
   const inputId = `search-${className || "form"}-${uid}`;
   const listId = `${inputId}-list`;
@@ -41,15 +49,12 @@ export function SearchForm({ className = "", autoFocus }: { className?: string; 
   const [active, setActive] = useState(-1);
   const [loading, setLoading] = useState(false);
   const term = value.trim();
-
-  // Close whenever navigation lands somewhere new.
-  const [lastPath, setLastPath] = useState(path);
-  if (lastPath !== path) {
-    setLastPath(path);
+  const close = useCallback(() => {
     setOpen(false);
     setActive(-1);
-  }
+  }, []);
 
+  // Fetch suggestions after a short debounce so each keystroke does not query.
   useEffect(() => {
     if (term.length < 2) return;
     const key = term.toLowerCase();
@@ -118,6 +123,9 @@ export function SearchForm({ className = "", autoFocus }: { className?: string; 
         if (!root.current?.contains(e.relatedTarget as Node | null)) setOpen(false);
       }}
     >
+      <Suspense fallback={null}>
+        <CloseOnNavigate onNavigate={close} />
+      </Suspense>
       {loading && show ? <LoaderCircle size={17} className="spin" aria-hidden /> : <Search size={17} aria-hidden />}
       <label className="sr-only" htmlFor={inputId}>
         Search watches
@@ -181,7 +189,7 @@ export function SearchForm({ className = "", autoFocus }: { className?: string; 
                   Watches
                 </p>
                 {data.products.map((p, i) => (
-                  <Link key={p.slug} className="suggest-product" {...optionProps(options[i], i)}>
+                  <Link key={p.slug} className="suggest-product" prefetch={active === i ? true : "auto"} {...optionProps(options[i], i)}>
                     <Media src={p.image} alt="" sizes="48px" />
                     <span className="suggest-copy">
                       <small>{p.brand}</small>
@@ -206,7 +214,7 @@ export function SearchForm({ className = "", autoFocus }: { className?: string; 
                 {data.brands.map((b, j) => {
                   const i = data.products.length + j;
                   return (
-                    <Link key={b.slug} className="suggest-brand" {...optionProps(options[i], i)}>
+                    <Link key={b.slug} className="suggest-brand" prefetch={active === i ? true : "auto"} {...optionProps(options[i], i)}>
                       <Media src={b.logoUrl} alt="" sizes="32px" />
                       <span>
                         <Highlight text={b.name} query={term} />
@@ -222,7 +230,7 @@ export function SearchForm({ className = "", autoFocus }: { className?: string; 
                 No quick matches for “{term}”.
               </p>
             )}
-            <Link className="suggest-all" {...optionProps(options[options.length - 1], options.length - 1)}>
+            <Link className="suggest-all" prefetch={active === options.length - 1 ? true : "auto"} {...optionProps(options[options.length - 1], options.length - 1)}>
               {count === 0 ? "Search the full catalog" : `See all ${data.total} ${data.total === 1 ? "result" : "results"}`}
               <ArrowRight size={15} aria-hidden />
             </Link>

@@ -95,11 +95,12 @@ test("insufficient stock rolls back all changed lines, status and events", async
 test("cancellation restores stock only after confirmation; return restores once", async () => {
   for (const from of ["pending", "confirmed", "packed", "shipped"] as const) {
     const item = await variant(8); const order = await pending([{ id: item.id, quantity: 2 }]);
-    if (from !== "pending") await helpers.transitionOrder(order.id, "confirmed", actor);
-    if (from === "packed" || from === "shipped") await helpers.transitionOrder(order.id, "packed", actor);
-    if (from === "shipped") await helpers.transitionOrder(order.id, "shipped", { ...actor, courierName: "Fixture Courier", trackingId: "DEMO-1" });
+    if (from !== "pending") assert.equal((await helpers.transitionOrder(order.id, "confirmed", actor)).stockChanged, true);
+    if (from === "packed" || from === "shipped") assert.equal((await helpers.transitionOrder(order.id, "packed", actor)).stockChanged, false);
+    if (from === "shipped") assert.equal((await helpers.transitionOrder(order.id, "shipped", { ...actor, courierName: "Fixture Courier", trackingId: "DEMO-1" })).stockChanged, false);
     const to = from === "shipped" ? "returned" : "cancelled";
-    await helpers.transitionOrder(order.id, to, { ...actor, cancelledReason: "Customer declined" });
+    const closed = await helpers.transitionOrder(order.id, to, { ...actor, cancelledReason: "Customer declined" });
+    assert.equal(closed.stockChanged, from !== "pending");
     assert.equal(await stock(item.id), 8);
     await assert.rejects(helpers.transitionOrder(order.id, to, { ...actor, cancelledReason: "Duplicate request" }));
     assert.equal(await stock(item.id), 8);

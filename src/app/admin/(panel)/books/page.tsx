@@ -731,3 +731,5 @@ async function OpeningPosition({ goLive }: { goLive: string }) {
     </Panel>
   );
 }
+
+export const instant = false;

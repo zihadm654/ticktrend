@@ -16,7 +16,7 @@ import { label } from "@/lib/catalog/labels";
 import { storeConfig as config } from "../../../store.config";
 import { WishlistButton } from "./wishlist-button";
 import { Media } from "./media";
-import { Stars } from "./ui";
+import { IntentLink } from "./intent-link";
 import { useCart } from "./cart-provider";
 import { haptic } from "./device";
 const tel = `tel:${config.contact.phone.replace(/\s/g, "")}`;
@@ -115,11 +115,11 @@ export function ProductGallery({
 
 export function ProductBuyBox({
   product: p,
-  rating,
+  ratingSlot,
 }: {
   product: ProductDetail;
-  /** null when reviews are switched off. */
-  rating?: { average: number; count: number } | null;
+  /** Streamed rating link, or null when reviews are switched off. */
+  ratingSlot?: React.ReactNode;
 }) {
   const cart = useCart();
   const [variantId, setVariantId] = useState(
@@ -145,28 +145,11 @@ export function ProductBuyBox({
   const v = p.variants.find((v) => v.id === variantId);
   const heading = (
     <>
-      <Link href={`/brands/${p.brand.slug}`} className="buy-brand">
+      <IntentLink href={`/brands/${p.brand.slug}`} className="buy-brand">
         {p.brand.name}
-      </Link>
+      </IntentLink>
       <h1>{p.name}</h1>
-      {rating && (
-        <a href="#reviews" className="buy-rating">
-          {rating.count ? (
-            <>
-              <Stars value={rating.average} />
-              <span>
-                {rating.average.toFixed(1)}
-                <span className="muted">
-                  {" "}
-                  · {rating.count} {rating.count === 1 ? "review" : "reviews"}
-                </span>
-              </span>
-            </>
-          ) : (
-            <span className="muted">No reviews yet · Write the first review</span>
-          )}
-        </a>
-      )}
+      {ratingSlot}
     </>
   );
   if (!v)

@@ -13,7 +13,6 @@ import {
   type SQL,
 } from "drizzle-orm";
 import type { AnyPgColumn } from "drizzle-orm/pg-core";
-import { cache } from "react";
 import { db } from "@/db";
 import {
   brands,
@@ -393,8 +392,8 @@ export async function searchSuggestions(q: string) {
 }
 export type Suggestions = Awaited<ReturnType<typeof searchSuggestions>>;
 
-export const getProduct = cache(async (slug: string) =>
-  db.query.products.findFirst({
+export async function getProduct(slug: string) {
+  return db.query.products.findFirst({
     where: and(eq(products.slug, slug), eq(products.isActive, true)),
     with: {
       brand: true,
@@ -406,8 +405,8 @@ export const getProduct = cache(async (slug: string) =>
       },
       features: { with: { feature: true } },
     },
-  }),
-);
+  });
+}
 export type ProductDetail = NonNullable<Awaited<ReturnType<typeof getProduct>>>;
 
 type Facet = { value: string; label: string; count: number; group?: string };

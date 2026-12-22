@@ -13,6 +13,7 @@ import {
 import { formatMoney } from "@/lib/money";
 import { ProductCard } from "./product-card";
 import { Media } from "./media";
+import { IntentLink } from "./intent-link";
 import { CountBadge } from "./count-badge";
 import { SheetGrabber } from "./sheet-drag";
 import { usePhone } from "./device";
@@ -147,14 +148,14 @@ export function WishlistSheet() {
             <ul className="cart-lines">
               {items.map((p) => (
                 <li key={p.id} className="cart-line saved-line">
-                  <Link href={`/products/${p.slug}`} onClick={() => setOpen(false)} className="cart-image">
+                  <IntentLink href={`/products/${p.slug}`} onClick={() => setOpen(false)} className="cart-image">
                     <Media src={p.image?.url} alt={p.image?.alt ?? p.name} sizes="96px" />
-                  </Link>
+                  </IntentLink>
                   <div className="cart-line-copy">
                     <p className="muted">{p.brand.name}</p>
-                    <Link href={`/products/${p.slug}`} onClick={() => setOpen(false)}>
+                    <IntentLink href={`/products/${p.slug}`} onClick={() => setOpen(false)}>
                       {p.name}
-                    </Link>
+                    </IntentLink>
                     <p className="saved-line-price">
                       <strong>{formatMoney(p.variant.price)}</strong>
                       {!p.hasStock && <span className="muted"> · Sold out</span>}

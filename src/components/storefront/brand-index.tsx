@@ -1,7 +1,7 @@
 "use client";
 import { useState } from "react";
-import Link from "next/link";
 import { Media } from "./media";
+import { IntentLink } from "./intent-link";
 export function BrandIndex({
   brands,
 }: {
@@ -24,9 +24,9 @@ export function BrandIndex({
         {brands
           .filter((b) => b.isFeatured)
           .map((b) => (
-            <Link href={`/brands/${b.slug}`} key={b.id}>
+            <IntentLink href={`/brands/${b.slug}`} key={b.id}>
               <Media src={b.logoUrl} alt={b.name} sizes="180px" />
-            </Link>
+            </IntentLink>
           ))}
       </div>
       <label className="brand-search">
@@ -52,9 +52,9 @@ export function BrandIndex({
             {filtered
               .filter((b) => b.name[0].toUpperCase() === letter)
               .map((b) => (
-                <Link key={b.id} href={`/brands/${b.slug}`}>
+                <IntentLink key={b.id} href={`/brands/${b.slug}`}>
                   {b.name}
-                </Link>
+                </IntentLink>
               ))}
           </div>
         </section>

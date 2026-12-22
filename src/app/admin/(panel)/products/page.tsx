@@ -128,3 +128,5 @@ export default async function Products({
     </>
   );
 }
+
+export const instant = false;

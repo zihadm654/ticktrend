@@ -475,3 +475,5 @@ export default async function Order({
     </>
   );
 }
+
+export const instant = false;

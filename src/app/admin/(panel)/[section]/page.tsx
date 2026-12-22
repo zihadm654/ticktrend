@@ -767,3 +767,5 @@ export default async function Section({
     </>
   );
 }
+
+export const instant = false;

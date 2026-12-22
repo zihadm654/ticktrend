@@ -1,7 +1,9 @@
+import { Suspense } from "react";
 import { notFound } from "next/navigation";
 import { ProductListing } from "@/components/storefront/product-listing";
+import { ListingSkeleton } from "@/components/storefront/skeletons";
 import { Media } from "@/components/storefront/media";
-import { getBrand } from "@/lib/catalog/content";
+import { getBrand } from "@/lib/catalog/cached";
 import { pageMetadata } from "@/lib/seo";
 import type { SearchParams } from "@/lib/catalog/params";
 type Props = {
@@ -19,7 +21,7 @@ export async function generateMetadata({ params }: Props) {
       )
     : {};
 }
-export default async function Brand({ params, searchParams }: Props) {
+async function BrandContent({ params, searchParams }: Props) {
   const b = await getBrand((await params).slug);
   if (!b) notFound();
   return (
@@ -38,5 +40,12 @@ export default async function Brand({ params, searchParams }: Props) {
         />
       }
     />
+  );
+}
+export default function Brand(props: Props) {
+  return (
+    <Suspense fallback={<ListingSkeleton />}>
+      <BrandContent {...props} />
+    </Suspense>
   );
 }

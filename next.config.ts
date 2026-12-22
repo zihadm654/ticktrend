@@ -6,8 +6,8 @@ import { lanAddresses } from "./src/lib/dev-origins";
 // Fail dev, build and start on a bad store.config.ts, before any page renders.
 validateStoreConfig();
 
-// Safe for every response. Pages get the same policy plus a per-request script
-// nonce from src/proxy.ts (src/lib/csp.ts).
+// Base policy for every response. Storefront pages get the static script
+// policy and admin pages get a per-request nonce from src/proxy.ts (src/lib/csp.ts).
 const securityHeaders = [
   { key: "X-Content-Type-Options", value: "nosniff" },
   { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
@@ -17,6 +17,11 @@ const securityHeaders = [
 ];
 
 const nextConfig: NextConfig = {
+  cacheComponents: true,
+  partialPrefetching: true,
+  experimental: {
+    sri: { algorithm: "sha256" },
+  },
   // Checkout and tracking arguments contain customer contact details.
   logging: { serverFunctions: false },
   poweredByHeader: false,

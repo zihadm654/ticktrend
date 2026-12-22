@@ -1,4 +1,3 @@
-import { cache } from "react";
 import { and, asc, desc, eq, isNull, lte, gte, or } from "drizzle-orm";
 import { db } from "@/db";
 import {
@@ -10,7 +9,7 @@ import {
   products,
   staticPages,
 } from "@/db/schema";
-export const getNavigation = cache(async () => {
+export async function getNavigation() {
   const [brandRows, collectionRows, pages] = await Promise.all([
     db.select().from(brands).orderBy(asc(brands.sortOrder), asc(brands.name)),
     db
@@ -25,9 +24,9 @@ export const getNavigation = cache(async () => {
       .orderBy(asc(staticPages.title)),
   ]);
   return { brands: brandRows, collections: collectionRows, pages };
-});
+}
 /** One lead watch per brand (featured first, then newest) for the header brand menu. */
-export const getBrandSpotlights = cache(async () => {
+export async function getBrandSpotlights() {
   const rows = await db
     .selectDistinctOn([products.brandId], {
       brandId: products.brandId,
@@ -40,8 +39,8 @@ export const getBrandSpotlights = cache(async () => {
     .where(eq(products.isActive, true))
     .orderBy(products.brandId, desc(products.isFeatured), desc(products.createdAt), asc(products.id), asc(productImages.sortOrder));
   return new Map(rows.map(({ brandId, ...product }) => [brandId, product]));
-});
-export const getBanners = cache(async () => {
+}
+export async function getBanners() {
   const now = new Date();
   return db
     .select()
@@ -54,24 +53,24 @@ export const getBanners = cache(async () => {
       ),
     )
     .orderBy(asc(banners.sortOrder));
-});
-export const getSections = cache(() =>
-  db
+}
+export async function getSections() {
+  return db
     .select()
     .from(homepageSections)
     .where(eq(homepageSections.isActive, true))
-    .orderBy(asc(homepageSections.sortOrder)),
-);
-export const getBrand = cache((slug: string) =>
-  db.query.brands.findFirst({ where: eq(brands.slug, slug) }),
-);
-export const getCollection = cache((slug: string) =>
-  db.query.collections.findFirst({
+    .orderBy(asc(homepageSections.sortOrder));
+}
+export async function getBrand(slug: string) {
+  return db.query.brands.findFirst({ where: eq(brands.slug, slug) });
+}
+export async function getCollection(slug: string) {
+  return db.query.collections.findFirst({
     where: and(eq(collections.slug, slug), eq(collections.isActive, true)),
-  }),
-);
-export const getStaticPage = cache((slug: string) =>
-  db.query.staticPages.findFirst({
+  });
+}
+export async function getStaticPage(slug: string) {
+  return db.query.staticPages.findFirst({
     where: and(eq(staticPages.slug, slug), eq(staticPages.isActive, true)),
-  }),
-);
+  });
+}

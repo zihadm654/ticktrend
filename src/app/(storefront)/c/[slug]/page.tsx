@@ -1,6 +1,8 @@
+import { Suspense } from "react";
 import { notFound } from "next/navigation";
 import { ProductListing } from "@/components/storefront/product-listing";
-import { getCollection } from "@/lib/catalog/content";
+import { ListingSkeleton } from "@/components/storefront/skeletons";
+import { getCollection } from "@/lib/catalog/cached";
 import { pageMetadata } from "@/lib/seo";
 import type { SearchParams } from "@/lib/catalog/params";
 type Props = {
@@ -18,7 +20,7 @@ export async function generateMetadata({ params }: Props) {
       )
     : {};
 }
-export default async function Collection({ params, searchParams }: Props) {
+async function CollectionContent({ params, searchParams }: Props) {
   const c = await getCollection((await params).slug);
   if (!c) notFound();
   return (
@@ -29,5 +31,12 @@ export default async function Collection({ params, searchParams }: Props) {
       searchParams={await searchParams}
       scope={c.filterJson}
     />
+  );
+}
+export default function Collection(props: Props) {
+  return (
+    <Suspense fallback={<ListingSkeleton />}>
+      <CollectionContent {...props} />
+    </Suspense>
   );
 }

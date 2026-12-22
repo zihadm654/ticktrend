@@ -31,3 +31,5 @@ export default async function Layout({
     </AdminShell>
   );
 }
+
+export const instant = false;

@@ -3,8 +3,10 @@ import { db } from "@/db";
 import { products, brands, collections, staticPages } from "@/db/schema";
 import { eq } from "drizzle-orm";
 import { absoluteUrl } from "@/lib/seo";
-export const dynamic = "force-dynamic";
+import { awaitRequest } from "@/lib/request-boundary";
 export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
+  // Build needs no database: render the sitemap for each request.
+  await awaitRequest();
   const rows = await Promise.all([
     db
       .select({ slug: products.slug, updatedAt: products.updatedAt })

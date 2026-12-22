@@ -47,3 +47,5 @@ export default async function Login() {
     </main>
   );
 }
+
+export const instant = false;

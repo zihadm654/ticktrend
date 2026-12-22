@@ -121,3 +121,5 @@ export default async function HoldersPage() {
     </>
   );
 }
+
+export const instant = false;

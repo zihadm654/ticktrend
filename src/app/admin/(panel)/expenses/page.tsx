@@ -235,3 +235,5 @@ export default async function ExpensesPage({
     </>
   );
 }
+
+export const instant = false;

@@ -1,7 +1,8 @@
-import Link from "next/link";
+import { Suspense } from "react";
 import { env } from "@/lib/env";
 import { notFound } from "next/navigation";
-import { getProduct, queryCatalog } from "@/lib/catalog/query";
+import { getProduct, queryCatalog } from "@/lib/catalog/cached";
+import type { ProductDetail } from "@/lib/catalog/query";
 import {
   ProductBuyBox,
   ProductGallery,
@@ -9,10 +10,12 @@ import {
 import { Markdown } from "@/components/storefront/markdown";
 import { ProductCard } from "@/components/storefront/product-card";
 import { label, featureGroups } from "@/lib/catalog/labels";
-import { Breadcrumbs, SectionHead } from "@/components/storefront/ui";
+import { Breadcrumbs, SectionHead, Stars } from "@/components/storefront/ui";
 import { ProductReviews } from "@/components/storefront/product-reviews";
 import { RecentlyViewed } from "@/components/storefront/recently-viewed";
-import { getRatingsFor } from "@/lib/reviews/server";
+import { getProductRating } from "@/lib/reviews/cached";
+import { ListingSkeleton, ReviewsSkeleton, SectionSkeleton } from "@/components/storefront/skeletons";
+import { IntentLink } from "@/components/storefront/intent-link";
 import { pageMetadata, absoluteUrl, jsonLd } from "@/lib/seo";
 import { storeConfig } from "../../../../../store.config";
 const conditionUrl = (condition: string) =>
@@ -36,28 +39,31 @@ export async function generateMetadata({ params }: Props) {
       )
     : {};
 }
-export default async function Product({ params, searchParams }: Props) {
-  const p = await getProduct((await params).slug);
-  if (!p) notFound();
-  const reviewPage = Math.max(1, Math.min(50, Number((await searchParams).reviews) || 1));
-  const [related, ratings] = await Promise.all([
-    queryCatalog(
-      {},
-      {
-        limit: 8,
-        excludeId: p.id,
-        related: { brandId: p.brandId, featureIds: p.features.map((f) => f.featureId) },
-      },
-    ),
-    getRatingsFor([p.id]),
-  ]);
-  const rating = storeConfig.features.reviews ? (ratings.get(p.id) ?? { average: 0, count: 0 }) : null;
-  const breadcrumb = [
-    { name: "Home", url: "/" },
-    { name: "Products", url: "/products" },
-    { name: p.brand.name, url: `/brands/${p.brand.slug}` },
-    { name: p.name, url: `/products/${p.slug}` },
-  ];
+async function RelatedProducts({ product: p }: { product: ProductDetail }) {
+  const related = await queryCatalog(
+    {},
+    {
+      limit: 8,
+      excludeId: p.id,
+      related: { brandId: p.brandId, featureIds: p.features.map((f) => f.featureId) },
+    },
+  );
+  if (!related.items.length) return null;
+  return (
+    <section className="section">
+      <SectionHead title="You may also like" href={`/brands/${p.brand.slug}`} linkLabel={`More from ${p.brand.name}`} />
+      <div className="product-grid related-grid">
+        {related.items.slice(0, 4).map((product) => (
+          <ProductCard key={product.id} product={product} />
+        ))}
+      </div>
+    </section>
+  );
+}
+
+async function ProductJsonLd({ product: p }: { product: ProductDetail }) {
+  const foundRating = storeConfig.features.reviews ? await getProductRating(p.id) : undefined;
+  const rating = storeConfig.features.reviews ? (foundRating ?? { average: 0, count: 0 }) : null;
   const structured = {
     "@context": "https://schema.org",
     "@type": "Product",
@@ -94,11 +100,51 @@ export default async function Product({ params, searchParams }: Props) {
     })),
   };
   return (
+    <script
+      type="application/ld+json"
+      dangerouslySetInnerHTML={{ __html: jsonLd(structured) }}
+    />
+  );
+}
+
+async function BuyRating({ productId }: { productId: string }) {
+  const rating = (await getProductRating(productId)) ?? { average: 0, count: 0 };
+  return (
+    <a href="#reviews" className="buy-rating">
+      {rating.count ? (
+        <>
+          <Stars value={rating.average} />
+          <span>
+            {rating.average.toFixed(1)}
+            <span className="muted">
+              {" "}
+              · {rating.count} {rating.count === 1 ? "review" : "reviews"}
+            </span>
+          </span>
+        </>
+      ) : (
+        <span className="muted">No reviews yet · Write the first review</span>
+      )}
+    </a>
+  );
+}
+
+async function ProductContent({ params, searchParams }: Props) {
+  const { slug } = await params;
+  const reviewPage = Math.max(1, Math.min(50, Number((await searchParams).reviews) || 1));
+  const p = await getProduct(slug);
+  if (!p) notFound();
+  const breadcrumb = [
+    { name: "Home", url: "/" },
+    { name: "Products", url: "/products" },
+    { name: p.brand.name, url: `/brands/${p.brand.slug}` },
+    { name: p.name, url: `/products/${p.slug}` },
+  ];
+  return (
     <div className="store-width product-page">
-      <script
-        type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: jsonLd(structured) }}
-      />
+      <Suspense fallback={null}>
+        <ProductJsonLd product={p} />
+      </Suspense>
       <script
         type="application/ld+json"
         dangerouslySetInnerHTML={{
@@ -124,7 +170,16 @@ export default async function Product({ params, searchParams }: Props) {
       />
       <div className="product-layout">
         <ProductGallery images={p.images} name={p.name} />
-        <ProductBuyBox product={p} rating={rating} />
+        <ProductBuyBox
+          product={p}
+          ratingSlot={
+            storeConfig.features.reviews ? (
+              <Suspense fallback={null}>
+                <BuyRating productId={p.id} />
+              </Suspense>
+            ) : null
+          }
+        />
       </div>
       <div className="product-info">
         <section className="panel product-about">
@@ -144,9 +199,9 @@ export default async function Product({ params, searchParams }: Props) {
                     </p>
                     <div className="chip-list">
                       {items.map((f) => (
-                        <Link key={f.feature.id} className="chip link" href={`/products?feature=${f.feature.slug}`}>
+                        <IntentLink key={f.feature.id} className="chip link" href={`/products?feature=${f.feature.slug}`}>
                           {f.feature.name}
-                        </Link>
+                        </IntentLink>
                       ))}
                     </div>
                   </div>
@@ -189,19 +244,22 @@ export default async function Product({ params, searchParams }: Props) {
         </section>
       </div>
       {storeConfig.features.reviews && (
-        <ProductReviews product={{ id: p.id, name: p.name, slug: p.slug }} page={reviewPage} />
+        <Suspense fallback={<ReviewsSkeleton />}>
+          <ProductReviews product={{ id: p.id, name: p.name, slug: p.slug }} page={reviewPage} />
+        </Suspense>
       )}
-      {related.items.length > 0 && (
-        <section className="section">
-          <SectionHead title="You may also like" href={`/brands/${p.brand.slug}`} linkLabel={`More from ${p.brand.name}`} />
-          <div className="product-grid related-grid">
-            {related.items.slice(0, 4).map((product) => (
-              <ProductCard key={product.id} product={product} />
-            ))}
-          </div>
-        </section>
-      )}
+      <Suspense fallback={<SectionSkeleton label="Loading related watches" />}>
+        <RelatedProducts product={p} />
+      </Suspense>
       {storeConfig.features.recentlyViewed && <RecentlyViewed currentId={p.id} />}
     </div>
+  );
+}
+
+export default function Product(props: Props) {
+  return (
+    <Suspense fallback={<ListingSkeleton count={4} />}>
+      <ProductContent {...props} />
+    </Suspense>
   );
 }

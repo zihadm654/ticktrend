@@ -5,7 +5,6 @@ import { MAX_UPLOAD_BYTES, validateImage } from "@/lib/storage/image";
 import { takeRateLimit } from "@/lib/rate-limit";
 import { env } from "@/lib/env";
 import { putSandboxUpload, SandboxUploadError } from "@/lib/demo/uploads";
-export const runtime = "nodejs";
 export async function POST(request: Request) {
   const session = await adminSession(request.headers);
   if (!session)

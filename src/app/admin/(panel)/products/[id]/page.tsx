@@ -46,3 +46,5 @@ export default async function Product({
       />
   );
 }
+
+export const instant = false;

@@ -169,3 +169,5 @@ export default async function HolderPage({ params }: { params: Promise<{ id: str
     </>
   );
 }
+
+export const instant = false;

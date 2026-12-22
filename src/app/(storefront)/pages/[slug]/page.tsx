@@ -1,7 +1,9 @@
+import { Suspense } from "react";
 import { Breadcrumbs } from "@/components/storefront/ui";
+import { TextPageSkeleton } from "@/components/storefront/skeletons";
 import { env } from "@/lib/env";
 import { notFound } from "next/navigation";
-import { getStaticPage } from "@/lib/catalog/content";
+import { getStaticPage } from "@/lib/catalog/cached";
 import { pageMetadata } from "@/lib/seo";
 import { Markdown } from "@/components/storefront/markdown";
 type Props = { params: Promise<{ slug: string }> };
@@ -15,7 +17,7 @@ export async function generateMetadata({ params }: Props) {
       )
     : {};
 }
-export default async function StaticPage({ params }: Props) {
+async function StaticPageContent({ params }: Props) {
   const p = await getStaticPage((await params).slug);
   if (!p) notFound();
   return (
@@ -24,5 +26,12 @@ export default async function StaticPage({ params }: Props) {
       <h1>{p.title}</h1>
       <Markdown body={p.body.replace(/^# [^\n]+\n*/, "")} ugc={env.DEMO_MODE} />
     </article>
+  );
+}
+export default function StaticPage(props: Props) {
+  return (
+    <Suspense fallback={<TextPageSkeleton />}>
+      <StaticPageContent {...props} />
+    </Suspense>
   );
 }

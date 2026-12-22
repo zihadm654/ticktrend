@@ -1,11 +1,12 @@
 import Link from "next/link";
 import { ChevronLeft, ChevronRight, SearchX, X } from "lucide-react";
-import { queryCatalog, getFacets } from "@/lib/catalog/query";
+import { queryCatalog, getFacets } from "@/lib/catalog/cached";
 import { catalogHref, label, type SearchParams } from "@/lib/catalog/params";
 import { formatMoney } from "@/lib/money";
 import { ProductCard } from "./product-card";
 import { Filters, MobileFilters, SortSelect } from "./filters";
 import { Breadcrumbs } from "./ui";
+import { IntentLink } from "./intent-link";
 /**
  * Shared catalog page: /products, /brands/[slug], /c/[slug] and /search.
  * Filters live in the URL, so every state is linkable and server-rendered.
@@ -98,9 +99,9 @@ export async function ProductListing({
             <SortSelect value={searchParams.sort ? result.params.sort : ((scope.sort as string) ?? "newest")} />
             <div className="quick-filters">
               {quick.map((q) => (
-                <Link key={q.key} href={q.href} scroll={false} className="chip" data-on={q.on || undefined} aria-label={`${q.on ? "Remove filter" : "Filter"}: ${q.text}`}>
+                <IntentLink key={q.key} href={q.href} scroll={false} className="chip" data-on={q.on || undefined} aria-label={`${q.on ? "Remove filter" : "Filter"}: ${q.text}`}>
                   {q.text}
-                </Link>
+                </IntentLink>
               ))}
             </div>
           </div>
@@ -108,7 +109,7 @@ export async function ProductListing({
             <div className="active-filters" aria-label="Active filters">
               {active.flatMap(([key, value]) =>
                 (Array.isArray(value) ? value : [value]).map((item) => (
-                  <Link
+                  <IntentLink
                     key={`${key}-${item}`}
                     scroll={false}
                     className="chip removable"
@@ -119,7 +120,7 @@ export async function ProductListing({
                     aria-label={`Remove filter: ${chip(key, item)}`}
                   >
                     {chip(key, item)} <X size={13} aria-hidden />
-                  </Link>
+                  </IntentLink>
                 )),
               )}
               <Link href={clear} scroll={false} className="text-link">
@@ -148,9 +149,9 @@ export async function ProductListing({
           {result.pages > 1 && (
             <nav className="pagination" aria-label="Pagination">
               {result.page > 1 ? (
-                <Link className="button icon" aria-label="Previous page" href={catalogHref(path, searchParams, { page: result.page - 1 })}>
+                <IntentLink className="button icon" aria-label="Previous page" href={catalogHref(path, searchParams, { page: result.page - 1 })}>
                   <ChevronLeft size={16} />
-                </Link>
+                </IntentLink>
               ) : (
                 <span className="button icon" aria-disabled>
                   <ChevronLeft size={16} />
@@ -159,19 +160,19 @@ export async function ProductListing({
               {pages.map((page, i) => (
                 <span key={page} className="pagination-item">
                   {i > 0 && page - pages[i - 1] > 1 && <span className="pagination-gap">…</span>}
-                  <Link
+                  <IntentLink
                     className="button icon"
                     aria-current={page === result.page ? "page" : undefined}
                     href={catalogHref(path, searchParams, { page })}
                   >
                     {page}
-                  </Link>
+                  </IntentLink>
                 </span>
               ))}
               {result.page < result.pages ? (
-                <Link className="button icon" aria-label="Next page" href={catalogHref(path, searchParams, { page: result.page + 1 })}>
+                <IntentLink className="button icon" aria-label="Next page" href={catalogHref(path, searchParams, { page: result.page + 1 })}>
                   <ChevronRight size={16} />
-                </Link>
+                </IntentLink>
               ) : (
                 <span className="button icon" aria-disabled>
                   <ChevronRight size={16} />

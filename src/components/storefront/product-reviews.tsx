@@ -1,7 +1,8 @@
-import Link from "next/link";
 import { BadgeCheck, MessageSquareText } from "lucide-react";
-import { getProductReviews, REVIEWS_PAGE_SIZE } from "@/lib/reviews/server";
+import { getProductReviews } from "@/lib/reviews/cached";
+import { REVIEWS_PAGE_SIZE } from "@/lib/reviews/server";
 import { Stars } from "./ui";
+import { IntentLink } from "./intent-link";
 import { ReviewDialog } from "./review-form";
 
 const date = (d: Date) => d.toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric", timeZone: "Asia/Dhaka" });
@@ -76,7 +77,7 @@ export async function ProductReviews({
               ))}
             </ol>
             {hasMore && (
-              <Link
+              <IntentLink
                 className="button"
                 href={`/products/${product.slug}?reviews=${Math.floor(reviews.length / REVIEWS_PAGE_SIZE) + 1}#reviews`}
                 scroll={false}
@@ -86,7 +87,7 @@ export async function ProductReviews({
                 <span className="muted">
                   {reviews.length} of {summary.count}
                 </span>
-              </Link>
+              </IntentLink>
             )}
           </>
         ) : (

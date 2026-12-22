@@ -359,3 +359,5 @@ export default async function Dashboard({
     </>
   );
 }
+
+export const instant = false;
