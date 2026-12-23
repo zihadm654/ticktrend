@@ -16,6 +16,30 @@ spec and deploy guides all describe fictional watch houses. Existing template
 identifiers were renamed (`ttf-*` storage keys and cookies, `TTF-` order
 numbers).
 
+**Pause the public demo's admin sandboxes** with `DEMO_PAUSED=true`. Starting
+and resetting demo stores stops, since copying the store per visitor is most
+of the demo's compute, while the storefront stays up to browse. The demo bar,
+`/demo` and the admin sign-in page say the live demo is paused and link to the
+repo; ordering and reviews explain why they're off. See
+`docs/deploy/public-demo.md`.
+
+**Fix: the public demo's order alerts stay redacted in production logs.** The
+demo sends order alerts only to the console, but decided whether to redact
+them from `NOTIFY_ADAPTER`. With it set to `telegram` or `resend`, each demo
+order logged the customer's name, phone and address. Real stores (demo mode
+off) were not affected, and the demo's redacted alert no longer suggests a
+setting that can't apply there. Also removed the build plan, old phase
+verification records, UI polish notes and the Jomashop research from `docs/`.
+
+**Delete products added by mistake.** The product editor's Visibility panel
+has a Delete button. A product can be deleted when no order contains it, or
+every order that does was cancelled (so a test order doesn't get in the way);
+its options, images, features and reviews go with it. If an order is still
+open, or the product has been sold, the dialog says which and offers to hide
+it instead. Removing a single option shares the same order-state check.
+Confirmation dialogs also get space between their text and buttons, and fill
+the screen width as bottom sheets on phones.
+
 **The storefront feels like an app on phones** (≤760 px; tablets and desktops
 are unchanged). A floating glass tab bar (Home, Shop, Search, Saved, Bag)
 replaces the header icons; its highlight glides between tabs and it slims down

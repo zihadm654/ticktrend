@@ -167,7 +167,7 @@ src/
 tests/                       node:test suites (pnpm test)
 scripts/                     vercel-build.sh (migrate+seed on production
                              deploys only), verify-storefront.mjs (smoke)
-docs/                        spec, plan, research, deploy guides, screenshots
+docs/                        spec, design system, ADRs, deploy guides, screenshots
 public/seed/                 fictional seed images
 Dockerfile compose.yaml      self-hosting (docs/deploy/docker.md)
 vercel.json                  points Vercel at scripts/vercel-build.sh

@@ -6,10 +6,7 @@ manual (phone-confirmed) order fulfillment, zero-cost deployment.
 > **How to read this document.** §1–3 define scope and structure. §4 is the complete
 > data model. §5 (storefront), §6 (admin), §7 (accounting) and §8 (platform) are
 > the feature specs, broken into numbered tasks (`ST-*`, `AD-*`, `AC-*`, `PF-*`)
-> with acceptance criteria.
-> Build order lives in `docs/IMPLEMENTATION_PLAN.md`, which references these task
-> IDs. UX patterns marked "(J)" were observed on Jomashop — see
-> `docs/research/jomashop-findings.md`.
+> with acceptance criteria. UX patterns marked "(J)" were observed on Jomashop.
 
 ---
 
@@ -532,6 +529,12 @@ Tabbed form (create + edit share it):
    Movement, Case, Strap) over the feature taxonomy; inline "create feature".
 Slug auto-generated, editable, uniqueness-checked. Zod-validated Server
 Actions; per-field errors.
+**Delete** (existing products): allowed only when every order containing the
+product was cancelled; removes its options, images, features and reviews (order
+lines keep their snapshot). Pending, confirmed or packed orders block it until
+cancelled (they still need the options for stock); shipped, delivered or
+returned orders block it as sales history. Either way the dialog names the
+reason and offers hide instead.
 
 ### AD-07 · Brands & taxonomy
 `/admin/brands`: CRUD table — name, type, logo upload, hero image, description,
