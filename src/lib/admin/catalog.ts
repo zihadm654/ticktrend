@@ -1,4 +1,4 @@
-import { asc, count, countDistinct, eq, inArray, min } from "drizzle-orm";
+import { asc, count, countDistinct, eq, inArray, min, or } from "drizzle-orm";
 import { db, type DbExecutor } from "@/db";
 import {
   products,
@@ -12,18 +12,22 @@ import {
 } from "@/db/schema";
 import { ORDER_TRANSITIONS, canTransition } from "@/lib/orders/transitions";
 import { productSchema, type ActionResult } from "./schema";
-import { storeConfig } from "../../../store.config";
 
 type OrderGroup = { count: number; example: string | null };
 /**
- * Orders containing any of these variants, grouped by what they still need:
+ * Orders containing these variants (or this product, including lines whose
+ * option was already removed), grouped by what they still need:
  * - open: can still change status, so may still take or restore stock;
  * - cancellable: can still be cancelled (a test order, say);
  * - kept: shipped, delivered or returned, which stay as sales history.
  * Order lines keep their own copy of the product, so cancelled orders need nothing.
  */
-async function orderUsage(executor: DbExecutor, variantIds: string[]) {
-  const rows = variantIds.length
+async function orderUsage(executor: DbExecutor, variantIds: string[], productId?: string) {
+  const matches = [
+    ...(variantIds.length ? [inArray(orderItems.variantId, variantIds)] : []),
+    ...(productId ? [eq(orderItems.productId, productId)] : []),
+  ];
+  const rows = matches.length
     ? await executor
         .select({
           status: orders.status,
@@ -32,7 +36,7 @@ async function orderUsage(executor: DbExecutor, variantIds: string[]) {
         })
         .from(orderItems)
         .innerJoin(orders, eq(orderItems.orderId, orders.id))
-        .where(inArray(orderItems.variantId, variantIds))
+        .where(or(...matches))
         .groupBy(orders.status)
     : [];
   const group = (match: (status: OrderStatus) => boolean): OrderGroup => {
@@ -74,14 +78,17 @@ export async function productRemoval(productId: string, executor: DbExecutor = d
     .select({ id: productVariants.id })
     .from(productVariants)
     .where(eq(productVariants.productId, productId));
-  const [reviewRows] = storeConfig.features.reviews
-    ? await executor.select({ count: count() }).from(reviews).where(eq(reviews.productId, productId))
-    : [];
+  const [reviewRows] = await executor
+    .select({ count: count() })
+    .from(reviews)
+    .where(eq(reviews.productId, productId));
   return {
     options: variants.length,
-    /** Deleted with the product; 0 while reviews are switched off. */
+    /** Deleted with the product; counted even when reviews are switched off. */
     reviews: Number(reviewRows?.count ?? 0),
-    blocked: deletionBlocker(await orderUsage(executor, variants.map((v) => v.id))),
+    blocked: deletionBlocker(
+      await orderUsage(executor, variants.map((v) => v.id), productId),
+    ),
   };
 }
 export type ProductRemoval = Awaited<ReturnType<typeof productRemoval>>;

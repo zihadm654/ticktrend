@@ -47,7 +47,7 @@ export async function createOrder(input: unknown) {
     }
     // Lock the same rows confirmation changes. Pending orders never reserve stock.
     const lockedVariants = await tx
-      .select({ id: productVariants.id, costPrice: productVariants.costPrice })
+      .select({ id: productVariants.id, productId: productVariants.productId, costPrice: productVariants.costPrice })
       .from(productVariants)
       .where(
         inArray(
@@ -57,8 +57,8 @@ export async function createOrder(input: unknown) {
       )
       .orderBy(asc(productVariants.id))
       .for("update");
-    const costByVariant = new Map(
-      lockedVariants.map((variant) => [variant.id, variant.costPrice]),
+    const lockedByVariant = new Map(
+      lockedVariants.map((variant) => [variant.id, variant]),
     );
     const quote = await quoteCart(data.lines, tx);
     if (quote.messages.length || quote.items.length !== data.lines.length)
@@ -126,13 +126,14 @@ export async function createOrder(input: unknown) {
       quote.items.map((item) => {
         // Snapshot the cost now so every line is costed; confirmation refreshes
         // it to the cost in force when the sale is accepted.
-        const costPrice = costByVariant.get(item.variantId);
-        if (costPrice === undefined)
+        const locked = lockedByVariant.get(item.variantId);
+        if (!locked)
           throw new CheckoutError(
             "Your bag has changed. Review the updated prices and quantities before placing your order.",
           );
         return {
           orderId: order.id,
+          productId: locked.productId,
           variantId: item.variantId,
           productName: item.name,
           variantLabel: item.label,
@@ -141,7 +142,7 @@ export async function createOrder(input: unknown) {
           unitPrice: item.price,
           quantity: item.qty,
           lineTotal: item.price * item.qty,
-          costPrice,
+          costPrice: locked.costPrice,
         };
       }),
     );

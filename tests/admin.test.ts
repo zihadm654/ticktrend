@@ -374,26 +374,46 @@ test("an editor cannot move an option from another product", async () => {
   );
 });
 test("a product can be deleted only when every order containing it was cancelled", async () => {
+  const transitions = await import("../src/lib/orders/transitions");
   const [customer] = await database.db
     .insert(s.customers)
     .values({ phone: "+8801700000001", name: "Fixture Shopper" })
     .returning();
   let orderNumber = 9000;
-  async function orderWith(productId: string, status: s.OrderStatus) {
+  const actor = "fixture-admin";
+  const pathTo = (status: s.OrderStatus): s.OrderStatus[] => {
+    if (status === "cancelled") return ["cancelled"];
+    if (status === "shipped") return ["confirmed", "packed", "shipped"];
+    if (status === "delivered") return ["confirmed", "packed", "shipped", "delivered"];
+    if (status === "returned") return ["confirmed", "packed", "shipped", "delivered", "returned"];
+    return [];
+  };
+  async function orderWith(productId: string, status: s.OrderStatus = "pending") {
     const [variant] = await database.db.select().from(s.productVariants).where(eq(s.productVariants.productId, productId));
     const [order] = await database.db
       .insert(s.orders)
       .values({
-        orderNumber: `TEST-${++orderNumber}`, status, customerId: customer.id, customerName: customer.name, customerPhone: customer.phone,
+        orderNumber: `TEST-${++orderNumber}`, customerId: customer.id, customerName: customer.name, customerPhone: customer.phone,
         shippingAddress: { line1: "1 Fixture Road", area: "Fixture", city: "Dhaka", zone_id: "inside" }, deliveryZoneId: "inside",
         deliveryFee: 0, subtotal: 100, total: 100, paymentMethod: "cod",
       })
       .returning();
     await database.db.insert(s.orderItems).values({
-      orderId: order.id, variantId: variant.id, productName: "Fixture Meridian", variantLabel: "Midnight blue · leather strap", brandName: "Fixture House",
+      orderId: order.id, productId, variantId: variant.id, productName: "Fixture Meridian", variantLabel: "Midnight blue · leather strap", brandName: "Fixture House",
       unitPrice: 100, quantity: 1, lineTotal: 100, costPrice: 50,
     });
-    return order;
+    await database.db.insert(s.orderEvents).values({
+      orderId: order.id, type: "status_change", toStatus: "pending", actor: "system", message: "Order placed.",
+    });
+    for (const to of pathTo(status)) {
+      await transitions.transitionOrder(order.id, to, {
+        actor,
+        cancelledReason: to === "cancelled" ? "Test order" : undefined,
+        courierName: to === "shipped" ? "Fixture Courier" : undefined,
+        trackingId: to === "shipped" ? "TEST-TRACK" : undefined,
+      });
+    }
+    return { order, variant };
   }
   const exists = async (id: string) =>
     (await database.db.select().from(s.products).where(eq(s.products.id, id))).length === 1;
@@ -409,13 +429,13 @@ test("a product can be deleted only when every order containing it was cancelled
   // An open order blocks deleting the product and removing the option. Once it's
   // cancelled the product goes, and the order keeps its own copy of the line.
   const tested = await catalog.saveProductRecord(undefined, input());
-  const order = await orderWith(tested, "pending");
+  const { order } = await orderWith(tested, "pending");
   const refused = await catalog.deleteProductRecord(tested);
   assert.equal(refused.ok, false);
   assert.match(refused.message, new RegExp(`Order ${order.orderNumber} is still open`));
   await assert.rejects(catalog.saveProductRecord(tested, input()), /belongs to an open order/);
   assert.equal(await exists(tested), true);
-  await database.db.update(s.orders).set({ status: "cancelled" }).where(eq(s.orders.id, order.id));
+  await transitions.transitionOrder(order.id, "cancelled", { actor, cancelledReason: "Test order" });
   assert.equal((await catalog.deleteProductRecord(tested)).ok, true);
   const [line] = await database.db.select().from(s.orderItems).where(eq(s.orderItems.orderId, order.id));
   assert.equal(line.variantId, null);
@@ -432,6 +452,29 @@ test("a product can be deleted only when every order containing it was cancelled
   assert.equal(await exists(sold), true);
   // Delivered orders can still be returned, so their options stay too.
   await assert.rejects(catalog.saveProductRecord(sold, input()), /belongs to an open order/);
+
+  // A returned order was still a sale after its option is removed: the order
+  // line keeps product_id, so deletion stays blocked.
+  const historical = await catalog.saveProductRecord(undefined, input());
+  const { order: returned, variant: orderedOption } = await orderWith(historical, "returned");
+  const options = await database.db.select().from(s.productVariants).where(eq(s.productVariants.productId, historical));
+  const kept = options.find((option) => option.id !== orderedOption.id)!;
+  await catalog.saveProductRecord(historical, {
+    ...input(),
+    variants: [{
+      id: kept.id, sku: kept.sku, optionLabel: kept.optionLabel, retailPrice: kept.retailPrice, price: kept.price,
+      costPrice: kept.costPrice, stockQuantity: kept.stockQuantity, expectedStock: kept.stockQuantity,
+      barcode: kept.barcode, isDefault: true, isActive: kept.isActive,
+    }],
+  });
+  const [historicalLine] = await database.db.select().from(s.orderItems).where(eq(s.orderItems.orderId, returned.id));
+  assert.equal(historicalLine.variantId, null);
+  assert.equal(historicalLine.productId, historical);
+  assert.equal(
+    (await catalog.productRemoval(historical)).blocked,
+    `It was sold in order ${returned.orderNumber}, so it stays for your sales records.`,
+  );
+  assert.equal((await catalog.deleteProductRecord(historical)).ok, false);
 });
 test("uploads decode bytes, reject spoofed MIME and enforce image size", async () => {
   const png = await sharp({

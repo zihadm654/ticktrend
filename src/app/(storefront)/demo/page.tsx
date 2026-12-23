@@ -52,7 +52,12 @@ async function DemoContent({ searchParams }: { searchParams: PageProps<"/demo">[
         homepage, then see the result in the shop. Nobody else sees your changes.
       </p>
       {notices}
-      <DemoPanel running={sandbox?.expiresAt.toISOString() ?? null} renderedAt={renderedAt} />
+      {env.DEMO_PAUSED && sandbox && (
+        <p className="callout demo-notice">
+          New demo stores are paused for now. Your existing demo keeps running until it expires.
+        </p>
+      )}
+      <DemoPanel running={sandbox?.expiresAt.toISOString() ?? null} renderedAt={renderedAt} paused={env.DEMO_PAUSED} />
       <ul className="demo-points">
         <li>
           <strong>Private</strong>

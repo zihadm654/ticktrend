@@ -15,9 +15,10 @@ Deploy your own copy to get a public demo: set `DEMO_MODE` and every visitor get
 private copy of the store for 2 hours. Edit products, confirm and ship orders, rearrange the
 homepage and place orders; nobody else sees your changes.
 
-> **"Try the admin" is paused for now.** The storefront demo is live to browse.
-> To try the admin, run the whole store on your machine with no accounts or
-> configuration: see [Try it locally](#try-it-locally-no-accounts-needed).
+> **Paused demo?** When a deployment sets `DEMO_PAUSED=true`, "Try the admin" is
+> paused while the storefront stays live to browse. To try the admin, run the
+> whole store on your machine with no accounts or configuration: see
+> [Try it locally](#try-it-locally-no-accounts-needed).
 
 ![Storefront home page](docs/screenshots/storefront/home.webp)
 

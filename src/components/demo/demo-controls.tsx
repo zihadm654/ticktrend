@@ -22,7 +22,7 @@ function useTimeLeft(expiresAt: string, renderedAt: number) {
 }
 
 /** Reset / End with an inline confirmation step. */
-function SandboxActions({ tone }: { tone: "bar" | "page" }) {
+function SandboxActions({ tone, allowReset = true }: { tone: "bar" | "page"; allowReset?: boolean }) {
   const router = useRouter();
   const [confirming, setConfirming] = useState<"reset" | "end" | null>(null);
   const [message, setMessage] = useState("");
@@ -52,9 +52,11 @@ function SandboxActions({ tone }: { tone: "bar" | "page" }) {
     );
   return (
     <span className="demo-actions">
-      <button type="button" className={`${button} ${tone === "page" ? "sm" : ""}`} onClick={() => setConfirming("reset")}>
-        Reset
-      </button>
+      {allowReset && (
+        <button type="button" className={`${button} ${tone === "page" ? "sm" : ""}`} onClick={() => setConfirming("reset")}>
+          Reset
+        </button>
+      )}
       <button type="button" className={`${button} ${tone === "page" ? "sm" : ""}`} onClick={() => setConfirming("end")}>
         End
       </button>
@@ -81,16 +83,6 @@ export function DemoBarView({
   /** DEMO_PAUSED: no new demo stores, so point visitors to the repo. */
   paused: boolean;
 }) {
-  // In the admin without a sandbox you are the owner, editing the original.
-  if (!expiresAt && place === "admin")
-    return (
-      <div className="demo-bar" data-state="owner">
-        <p>
-          <span className="demo-dot" aria-hidden />
-          Original demo store: new demo stores copy what you change here.
-        </p>
-      </div>
-    );
   if (!expiresAt && paused)
     return (
       <div className="demo-bar" data-state="paused">
@@ -101,6 +93,16 @@ export function DemoBarView({
         <a className="demo-bar-btn solid" href={DEMO_REPO_URL} target="_blank" rel="noreferrer">
           Try it from the repo
         </a>
+      </div>
+    );
+  // In the admin without a sandbox you are the owner, editing the original.
+  if (!expiresAt && place === "admin")
+    return (
+      <div className="demo-bar" data-state="owner">
+        <p>
+          <span className="demo-dot" aria-hidden />
+          Original demo store: new demo stores copy what you change here.
+        </p>
       </div>
     );
   if (!expiresAt)
@@ -115,10 +117,10 @@ export function DemoBarView({
         </Link>
       </div>
     );
-  return <LiveBar place={place} expiresAt={expiresAt} renderedAt={renderedAt} />;
+  return <LiveBar place={place} expiresAt={expiresAt} renderedAt={renderedAt} paused={paused} />;
 }
 
-function LiveBar({ place, expiresAt, renderedAt }: { place: "store" | "admin"; expiresAt: string; renderedAt: number }) {
+function LiveBar({ place, expiresAt, renderedAt, paused }: { place: "store" | "admin"; expiresAt: string; renderedAt: number; paused: boolean }) {
   const left = useTimeLeft(expiresAt, renderedAt);
   return (
     <div className="demo-bar" data-state="live">
@@ -133,18 +135,21 @@ function LiveBar({ place, expiresAt, renderedAt }: { place: "store" | "admin"; e
             Admin
           </Link>
         )}
-        {left ? <SandboxActions tone="bar" /> : <Link className="demo-bar-btn solid" href="/demo">Start a new one</Link>}
+        {left ? <SandboxActions tone="bar" allowReset={!paused} /> : <Link className="demo-bar-btn solid" href="/demo">Start a new one</Link>}
       </span>
     </div>
   );
 }
 
-export function RunningSandbox({ expiresAt, renderedAt }: { expiresAt: string; renderedAt: number }) {
+export function RunningSandbox({ expiresAt, renderedAt, paused = false }: { expiresAt: string; renderedAt: number; paused?: boolean }) {
   const left = useTimeLeft(expiresAt, renderedAt);
   return (
     <div className="panel demo-running">
       <h2>Your demo store is running</h2>
-      <p className="muted">{left ? `It expires in ${left}. Everything in it is deleted then.` : "It has expired."}</p>
+      <p className="muted">
+        {left ? `It expires in ${left}. Everything in it is deleted then.` : "It has expired."}
+        {paused ? " Resetting is paused for now; End still deletes your demo store." : ""}
+      </p>
       <div className="demo-running-actions">
         <Link className="button primary" href="/admin">
           Open the admin
@@ -152,7 +157,7 @@ export function RunningSandbox({ expiresAt, renderedAt }: { expiresAt: string; r
         <Link className="button" href="/">
           View your storefront
         </Link>
-        <SandboxActions tone="page" />
+        <SandboxActions tone="page" allowReset={!paused} />
       </div>
     </div>
   );
@@ -180,11 +185,11 @@ function Copy({ value, label }: { value: string; label: string }) {
  * /demo: start button, then the new login. One component for both states, so
  * the login stays on screen when the page refreshes into "running".
  */
-export function DemoPanel({ running, renderedAt }: { running: string | null; renderedAt: number }) {
+export function DemoPanel({ running, renderedAt, paused = false }: { running: string | null; renderedAt: number; paused?: boolean }) {
   const router = useRouter();
   const [result, setResult] = useState<DemoStart | null>(null);
   const [pending, start] = useTransition();
-  if (running && !result?.ok) return <RunningSandbox expiresAt={running} renderedAt={renderedAt} />;
+  if (running && !result?.ok) return <RunningSandbox expiresAt={running} renderedAt={renderedAt} paused={paused} />;
   if (result?.ok)
     return (
       <div className="panel demo-credentials" aria-live="polite">

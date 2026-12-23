@@ -36,9 +36,17 @@ has a Delete button. A product can be deleted when no order contains it, or
 every order that does was cancelled (so a test order doesn't get in the way);
 its options, images, features and reviews go with it. If an order is still
 open, or the product has been sold, the dialog says which and offers to hide
-it instead. Removing a single option shares the same order-state check.
-Confirmation dialogs also get space between their text and buttons, and fill
-the screen width as bottom sheets on phones.
+it instead. Removing a single option uses the same order-state check, so it is
+blocked while the order can still change (pending through delivered, since
+delivered can still be returned). Confirmation dialogs also get space between
+their text and buttons, and fill the screen width as bottom sheets on phones.
+
+**Fix: product deletion still sees orders after an option is removed.** Order
+lines now keep a nullable product snapshot link, backfilled from existing
+options, so removing an option from a returned order can't let the product be
+deleted past its sales history. The delete dialog uses the form's current name
+and visibility, and its review count includes reviews even when the reviews
+feature is switched off.
 
 **The storefront feels like an app on phones** (≤760 px; tablets and desktops
 are unchanged). A floating glass tab bar (Home, Shop, Search, Saved, Bag)

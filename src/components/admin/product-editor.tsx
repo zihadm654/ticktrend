@@ -145,19 +145,21 @@ function DeleteProduct({
   );
   if (removal.blocked) {
     const canHide = visible && !dirty;
+    const advice = !visible
+      ? dirty
+        ? "Save your changes; it will stay hidden from the store."
+        : "It's already hidden from the store."
+      : dirty
+        ? "To take it off the store, turn off Visible in store and save."
+        : "To take it off the store, hide it instead.";
     return (
       <ConfirmButton
         title="This product can't be deleted"
-        body={`${removal.blocked} ${
-          !visible
-            ? "It's already hidden from the store."
-            : dirty
-              ? "To take it off the store, turn off Visible in store and save."
-              : "To take it off the store, hide it instead."
-        }`}
+        body={`${removal.blocked} ${advice}`}
         confirmLabel={canHide ? "Hide product" : undefined}
         onConfirm={canHide ? onHide : undefined}
         disabled={disabled}
+        tone="neutral"
       >
         {label}
       </ConfirmButton>
@@ -917,8 +919,8 @@ export function ProductEditor({
             {id && initial && removal && (
               <div className="admin-panel-delete">
                 <DeleteProduct
-                  name={initial.name}
-                  visible={initial.isActive}
+                  name={data.name || initial.name}
+                  visible={data.isActive}
                   dirty={dirty}
                   removal={removal}
                   disabled={pending}

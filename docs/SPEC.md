@@ -183,12 +183,14 @@ coupon_code?, customer_note?, courier_name?, tracking_id?,
 cancelled_reason?, source enum('web') default web`
 
 **order_items** — price-frozen snapshot.
-`id, order_id fk, variant_id fk?, product_name, variant_label, brand_name,
-image_url?, unit_price int, quantity int, line_total int,
+`id, order_id fk, product_id fk?, variant_id fk?, product_name, variant_label,
+brand_name, image_url?, unit_price int, quantity int, line_total int,
 cost_price int (snapshotted from the variant at checkout, refreshed when the order is confirmed)`
-(snapshot columns survive product deletion; fk nullable + `on delete set null`;
-the cost is required, and a delivered line missing one belongs to the explicit
-cost-correction queue, never to an unknown or zero margin)
+(snapshot columns and `product_id` survive product deletion; both fks nullable
++ `on delete set null`; `product_id` stays set when an option is removed, so
+sales history still guards product deletion; the cost is required, and a
+delivered line missing one belongs to the explicit cost-correction queue, never
+to an unknown or zero margin)
 
 **order_events** — the ticket timeline.
 `id, order_id fk, type enum('status_change','note','call_logged','system'),
@@ -522,6 +524,9 @@ Tabbed form (create + edit share it):
 2. **Variants** — inline-editable rows: option label, SKU (auto-suggested
    `BRAND-PRODUCT-OPTION` pattern), retail price, price, stock, barcode, default
    radio, active. Guard: ≥1 variant, exactly 1 default. Price > retail blocked.
+   Removing an option is blocked while any order containing it can still change
+   status: pending, confirmed, packed, shipped or delivered (delivered can still
+   be returned).
 3. **Images** — uploader (drag-drop + file picker) → storage adapter; sortable
    thumbnails (0 = primary, 1 = hover); alt text; delete. Client-side resize
    to ≤1600 px WebP before upload.
@@ -531,10 +536,14 @@ Slug auto-generated, editable, uniqueness-checked. Zod-validated Server
 Actions; per-field errors.
 **Delete** (existing products): allowed only when every order containing the
 product was cancelled; removes its options, images, features and reviews (order
-lines keep their snapshot). Pending, confirmed or packed orders block it until
+lines keep their snapshot and `product_id` survives an earlier option removal,
+so those lines still count). Pending, confirmed or packed orders block it until
 cancelled (they still need the options for stock); shipped, delivered or
 returned orders block it as sales history. Either way the dialog names the
-reason and offers hide instead.
+reason and offers hide instead, using the form's current name and visibility.
+Deletion writes no ledger entries: if the product still had stock, its catalog
+stock-at-cost drops while the ledger balance stays, and AC-01 reports the
+difference separately.
 
 ### AD-07 · Brands & taxonomy
 `/admin/brands`: CRUD table — name, type, logo upload, hero image, description,

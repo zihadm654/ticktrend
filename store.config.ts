@@ -32,6 +32,8 @@ export const storeConfigSchema = () => z.object({
     orderNumberPrefix: z
       .string()
       .regex(/^[A-Z]{2,6}$/, "2-6 uppercase letters"),
+    /** Public source repository linked from paused public-demo notices. */
+    repoUrl: z.url(),
   }),
 
   contact: z.object({
@@ -161,6 +163,7 @@ const config: StoreConfig = {
     tagline: "Timepieces worth wearing.",
     logo: "/logo.png",
     orderNumberPrefix: "TTF",
+    repoUrl: "https://github.com/zihadm654/ticktrend",
   },
 
   contact: {

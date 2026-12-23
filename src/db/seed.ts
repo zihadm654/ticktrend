@@ -192,7 +192,7 @@ async function seedOrders(tx: DbTransaction, now: Date, adminId: string) {
       if (!item) throw new Error("A demo order product needs a default variant.");
       const [image] = await tx.select().from(productImages).where(and(eq(productImages.productId, item.product.id), eq(productImages.sortOrder, 0)));
       const quantity = offset === 0 && index % 5 === 0 ? 2 : 1;
-      itemRows.push({ orderId, variantId: item.variant.id, productName: item.product.name, brandName: item.brand.name,
+      itemRows.push({ orderId, productId: item.product.id, variantId: item.variant.id, productName: item.product.name, brandName: item.brand.name,
         variantLabel: item.variant.optionLabel ?? "Standard", imageUrl: image?.url,
         unitPrice: item.variant.price, quantity, lineTotal: item.variant.price * quantity,
         // Freeze the cost the demo sold at, just as confirmation does.

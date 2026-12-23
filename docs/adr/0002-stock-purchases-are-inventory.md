@@ -25,8 +25,10 @@ sum and be tempted to "fix" it. This is the note that says: it is deliberate.
   because they never contribute profit.)
 - Stock value is tracked both as a balance (opening + purchases − COGS) and as
   the catalog's current cost × quantity. These can disagree when cost prices are
-  edited after a purchase; the accounting section reports the ledger figure and
-  the catalog figure separately rather than pretending they match.
+  edited after a purchase, or when an unsold product with stock is deleted;
+  deletion writes no ledger rows, so the catalog figure drops while the ledger
+  balance stays. The accounting section reports the ledger figure and the catalog
+  figure separately rather than pretending they match.
 - Opening stock is part of that balance and is written as a non-cash
   `opening_stock` row at go-live. A supplier payment is recorded from the books
   page as `inventory_purchase`: it debits the chosen wallet and raises stock

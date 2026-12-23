@@ -1,7 +1,7 @@
 "use client";
 import Image from "next/image";
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
-import { ImagePlus, Link2, LoaderCircle, RefreshCw, Trash2, X } from "lucide-react";
+import { ImagePlus, Info, Link2, LoaderCircle, RefreshCw, Trash2, X } from "lucide-react";
 import { Markdown } from "@/components/storefront/markdown";
 import type { ActionResult } from "@/lib/admin/schema";
 export function Result({ result }: { result?: ActionResult }) {
@@ -322,7 +322,8 @@ export function ChipMulti({
 }
 /**
  * Destructive action behind a modal confirmation instead of window.confirm.
- * Without `onConfirm` the dialog only explains, e.g. why something can't be deleted.
+ * Without `onConfirm` the dialog only explains, e.g. why something can't be
+ * deleted; use `tone="neutral"` when the only action is hiding, not deleting.
  */
 export function ConfirmButton({
   children,
@@ -331,6 +332,7 @@ export function ConfirmButton({
   confirmLabel,
   onConfirm,
   disabled,
+  tone = "danger",
   className = "admin-btn danger-ghost",
 }: {
   children: ReactNode;
@@ -339,6 +341,7 @@ export function ConfirmButton({
   confirmLabel?: string;
   onConfirm?: () => void;
   disabled?: boolean;
+  tone?: "danger" | "neutral";
   className?: string;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
@@ -349,8 +352,8 @@ export function ConfirmButton({
       </button>
       <dialog ref={dialog} className="admin-dialog sm">
         <div className="admin-dialog-head">
-          <span className="admin-icon-tile" data-tone="bad">
-            <Trash2 size={18} />
+          <span className="admin-icon-tile" data-tone={tone === "danger" ? "bad" : undefined}>
+            {tone === "danger" ? <Trash2 size={18} /> : <Info size={18} />}
           </span>
           <div>
             <h2>{title}</h2>
@@ -367,7 +370,7 @@ export function ConfirmButton({
           {onConfirm && (
             <button
               type="button"
-              className="admin-btn danger"
+              className={`admin-btn ${tone === "danger" ? "danger" : "primary"}`}
               onClick={() => {
                 dialog.current?.close();
                 onConfirm();

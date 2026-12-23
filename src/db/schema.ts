@@ -165,12 +165,14 @@ export const orders = pgTable("orders", {
 ]);
 export const orderItems = pgTable("order_items", {
   id: id(), orderId: text("order_id").notNull().references(() => orders.id, { onDelete: "cascade" }),
+  /** Snapshot link kept after an option is removed so sales history still guards product deletion. */
+  productId: text("product_id").references(() => products.id, { onDelete: "set null" }),
   variantId: text("variant_id").references(() => productVariants.id, { onDelete: "set null" }),
   productName: text("product_name").notNull(), variantLabel: text("variant_label").notNull(), brandName: text("brand_name").notNull(), imageUrl: text("image_url"),
   unitPrice: integer("unit_price").notNull(), quantity: integer("quantity").notNull(), lineTotal: integer("line_total").notNull(),
   /** Unit cost snapshotted from the variant; refreshed when the order is confirmed. */
   costPrice: integer("cost_price").notNull(), ...timestamps(),
-}, (t) => [index("order_items_order_idx").on(t.orderId), index("order_items_variant_idx").on(t.variantId),
+}, (t) => [index("order_items_order_idx").on(t.orderId), index("order_items_product_idx").on(t.productId), index("order_items_variant_idx").on(t.variantId),
   check("order_items_amounts_check", sql`${t.unitPrice} >= 0 AND ${t.quantity} > 0 AND ${t.lineTotal} = ${t.unitPrice}::bigint * ${t.quantity}`),
   check("order_items_cost_price_check", sql`${t.costPrice} >= 0`)]);
 /**
@@ -375,7 +377,7 @@ export const productVariantsRelations = relations(productVariants, ({ one, many 
 export const productImagesRelations = relations(productImages, ({ one }) => ({ product: one(products, { fields: [productImages.productId], references: [products.id] }) }));
 export const customersRelations = relations(customers, ({ many }) => ({ orders: many(orders) }));
 export const ordersRelations = relations(orders, ({ one, many }) => ({ customer: one(customers, { fields: [orders.customerId], references: [customers.id] }), items: many(orderItems), returns: many(orderReturns), events: many(orderEvents) }));
-export const orderItemsRelations = relations(orderItems, ({ one, many }) => ({ order: one(orders, { fields: [orderItems.orderId], references: [orders.id] }), variant: one(productVariants, { fields: [orderItems.variantId], references: [productVariants.id] }), returnItems: many(orderReturnItems) }));
+export const orderItemsRelations = relations(orderItems, ({ one, many }) => ({ order: one(orders, { fields: [orderItems.orderId], references: [orders.id] }), product: one(products, { fields: [orderItems.productId], references: [products.id] }), variant: one(productVariants, { fields: [orderItems.variantId], references: [productVariants.id] }), returnItems: many(orderReturnItems) }));
 export const orderReturnsRelations = relations(orderReturns, ({ one, many }) => ({ order: one(orders, { fields: [orderReturns.orderId], references: [orders.id] }), items: many(orderReturnItems) }));
 export const orderReturnItemsRelations = relations(orderReturnItems, ({ one }) => ({ orderReturn: one(orderReturns, { fields: [orderReturnItems.returnId], references: [orderReturns.id] }), orderItem: one(orderItems, { fields: [orderReturnItems.orderItemId], references: [orderItems.id] }) }));
 export const orderEventsRelations = relations(orderEvents, ({ one }) => ({ order: one(orders, { fields: [orderEvents.orderId], references: [orders.id] }) }));
